@@ -19,7 +19,7 @@
 }
 
 .message-dialog::backdrop {
-  background: rgb(5 4 12 / 26%);
+  background: transparent;
 }
 
 .message-screen {

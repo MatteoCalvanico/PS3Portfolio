@@ -52,7 +52,6 @@ export default function App() {
       >
         <ThemeBackground
           selection={appearance.background}
-          composingMessage={composingMessage}
           reducedMotion={reducedMotion || overlayActive}
           startingUp={startingUp}
         />

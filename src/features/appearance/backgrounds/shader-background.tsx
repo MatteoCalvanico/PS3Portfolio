@@ -18,14 +18,7 @@ export default function ShaderBackground({
   reducedMotion,
   startingUp,
   fragmentShader,
-  composingMessage = false,
 }: ShaderBackgroundProps) {
-  const messageUniform = useRef({ value: 0 });
-  const redraw = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    messageUniform.current.value = Number(composingMessage);
-    redraw.current?.();
-  }, [composingMessage]);
   const startupRef = useRef(startingUp);
   useEffect(() => {
     startupRef.current = startingUp;
@@ -67,7 +60,6 @@ export default function ShaderBackground({
           uTime: { value: 12 },
           uAspect: { value: 1 },
           uBoot: { value: startupRef.current && !reducedMotion ? 1 : 0 },
-          uMessage: messageUniform.current,
         };
         const material = new THREE.ShaderMaterial({
           uniforms,
@@ -88,7 +80,6 @@ export default function ShaderBackground({
         const render = () => {
           if (!disposed && !contextLost) renderer.render(scene, camera);
         };
-        redraw.current = render;
 
         const tick = (timestamp: number) => {
           frame = 0;
@@ -161,7 +152,6 @@ export default function ShaderBackground({
         start();
 
         disposeScene = () => {
-          redraw.current = null;
           stop();
           resizeObserver.disconnect();
           document.removeEventListener("visibilitychange", onVisibilityChange);
