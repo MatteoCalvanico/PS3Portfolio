@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import "./travel-globe.css";
+import "./travel-globe-session.css";
 
 const TravelGlobeDialog = lazy(() => import("./travel-globe-dialog"));
 
@@ -17,7 +17,7 @@ export default function TravelGlobeSession({
       fallback={
         <div className="travel-globe-loading" role="status">
           <p>Loading Travel Globe…</p>
-          <span>Preparing 3D world map and visited countries.</span>
+          <span>Preparing the 3D world map.</span>
         </div>
       }
     >

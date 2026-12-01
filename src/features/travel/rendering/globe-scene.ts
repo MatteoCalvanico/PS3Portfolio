@@ -2,16 +2,22 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
   findCountryAtLatLon,
+  findRegionAtLatLon,
   latLonToVector3,
   vector3ToLatLon,
   type CountryRecord,
   type LngLat,
+  type RegionRecord,
   type WorldDataset,
 } from "../model/world-data";
-import { createGlobeTextures } from "./globe-texture";
+import {
+  createAreaHighlight,
+  createDetailMap,
+  createGlobeTextures,
+} from "./globe-texture";
 
 const GLOBE_RADIUS = 1;
-const MIN_DISTANCE = 1.32;
+const MIN_DISTANCE = 1.018;
 const MAX_DISTANCE = 4.2;
 const DEFAULT_LAT = 41.5;
 const DEFAULT_LON = 13.5;
@@ -53,14 +59,23 @@ const innerRimFragment = /* glsl */ `
   }
 `;
 
-export interface HoverPayload {
+type GlobeArea = CountryRecord | RegionRecord;
+
+interface GlobeHit {
   country: CountryRecord;
+  region: RegionRecord | null;
+}
+
+export interface HoverPayload extends GlobeHit {
   x: number;
   y: number;
 }
 
 export interface GlobeSceneCallbacks {
-  onSelectCountry: (country: CountryRecord | null) => void;
+  onSelectCountry: (
+    country: CountryRecord | null,
+    region: RegionRecord | null,
+  ) => void;
   onHoverCountry: (hover: HoverPayload | null) => void;
   onInteractionStart?: () => void;
   onWebGLError: () => void;
@@ -69,9 +84,10 @@ export interface GlobeSceneCallbacks {
 export interface GlobeSceneController {
   setSelectedCountry: (
     country: CountryRecord | null,
+    region: RegionRecord | null,
     animate?: boolean,
   ) => void;
-  flyToCountry: (country: CountryRecord) => void;
+  flyToCountry: (area: GlobeArea) => void;
   resetView: () => void;
   zoomBy: (multiplier: number) => void;
   setAutoRotate: (enabled: boolean) => void;
@@ -92,12 +108,16 @@ function buildLineSegmentsFromPaths(
   paths: readonly (readonly LngLat[])[],
   radius: number,
 ): THREE.BufferGeometry {
+  // Subdivide long segments so their chords stay above the surface at close zoom.
+  const stepsBetween = (a: LngLat, b: LngLat) => {
+    const lonSpan = Math.abs(b[0] - a[0]);
+    if (lonSpan > 180) return 0;
+    return Math.max(1, Math.ceil(Math.hypot(lonSpan, b[1] - a[1]) / 1.75));
+  };
   let segmentCount = 0;
   for (const path of paths) {
     for (let i = 1; i < path.length; i++) {
-      if (Math.abs(path[i][0] - path[i - 1][0]) <= 180) {
-        segmentCount++;
-      }
+      segmentCount += stepsBetween(path[i - 1], path[i]);
     }
   }
 
@@ -105,17 +125,25 @@ function buildLineSegmentsFromPaths(
   let offset = 0;
   for (const path of paths) {
     for (let i = 1; i < path.length; i++) {
-      const [lonA, latA] = path[i - 1];
-      const [lonB, latB] = path[i];
-      if (Math.abs(lonB - lonA) > 180) continue;
-      const a = latLonToVector3(latA, lonA, radius);
-      const b = latLonToVector3(latB, lonB, radius);
-      positions[offset++] = a.x;
-      positions[offset++] = a.y;
-      positions[offset++] = a.z;
-      positions[offset++] = b.x;
-      positions[offset++] = b.y;
-      positions[offset++] = b.z;
+      const a = path[i - 1];
+      const b = path[i];
+      const steps = stepsBetween(a, b);
+      let previous = latLonToVector3(a[1], a[0], radius);
+      for (let step = 1; step <= steps; step++) {
+        const t = step / steps;
+        const next = latLonToVector3(
+          a[1] + (b[1] - a[1]) * t,
+          a[0] + (b[0] - a[0]) * t,
+          radius,
+        );
+        positions[offset++] = previous.x;
+        positions[offset++] = previous.y;
+        positions[offset++] = previous.z;
+        positions[offset++] = next.x;
+        positions[offset++] = next.y;
+        positions[offset++] = next.z;
+        previous = next;
+      }
     }
   }
 
@@ -124,19 +152,67 @@ function buildLineSegmentsFromPaths(
   return geometry;
 }
 
-function buildCountryOutlineGeometry(
-  countries: readonly CountryRecord[],
-  radius: number,
-): THREE.BufferGeometry {
-  const paths: LngLat[][] = [];
-  for (const country of countries) {
-    for (const polygon of country.polygons) {
-      for (const ring of polygon.rings) {
-        if (ring.length >= 2) paths.push(ring as LngLat[]);
-      }
+function buildOutlineGeometry(areas: readonly GlobeArea[], radius: number) {
+  const paths: (readonly LngLat[])[] = [];
+  for (const area of areas) {
+    for (const polygon of area.polygons) {
+      paths.push(...polygon.rings);
     }
   }
   return buildLineSegmentsFromPaths(paths, radius);
+}
+
+function patchGeometry(
+  west: number,
+  north: number,
+  lonSpan: number,
+  latSpan: number,
+  radius: number,
+) {
+  const radians = Math.PI / 180;
+  return new THREE.SphereGeometry(
+    radius,
+    Math.max(3, Math.ceil(lonSpan)),
+    Math.max(2, Math.ceil(latSpan)),
+    (west + 180) * radians,
+    lonSpan * radians,
+    (90 - north) * radians,
+    latSpan * radians,
+  );
+}
+
+function createHighlightSurface(area: GlobeArea, selected: boolean) {
+  const patch = createAreaHighlight(area, selected);
+  if (!patch) return null;
+  const geometry = patchGeometry(
+    patch.west,
+    patch.north,
+    patch.lonSpan,
+    patch.latSpan,
+    GLOBE_RADIUS * 1.0003,
+  );
+  const texture = new THREE.CanvasTexture(patch.canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const surface = new THREE.Mesh(geometry, material);
+  surface.renderOrder = selected ? 1 : 2;
+  return surface;
+}
+
+function removeHighlight(
+  scene: THREE.Scene,
+  surface: ReturnType<typeof createHighlightSurface>,
+) {
+  if (!surface) return;
+  scene.remove(surface);
+  surface.geometry.dispose();
+  surface.material.map?.dispose();
+  surface.material.dispose();
 }
 
 function createStarfield(): THREE.Points {
@@ -220,7 +296,7 @@ export function createGlobeScene(
   canvas.setAttribute("role", "img");
   canvas.setAttribute(
     "aria-label",
-    `Interactive 3D globe highlighting ${dataset.stats.visitedCount} visited countries`,
+    `Interactive 3D globe of visited regions in ${dataset.stats.visitedCount} countries`,
   );
   container.appendChild(canvas);
 
@@ -229,7 +305,7 @@ export function createGlobeScene(
 
   const scene = new THREE.Scene();
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.003, 100);
   const initialPos = latLonToVector3(
     DEFAULT_LAT,
     DEFAULT_LON,
@@ -238,7 +314,7 @@ export function createGlobeScene(
   camera.position.set(initialPos.x, initialPos.y, initialPos.z);
 
   const controls = new OrbitControls(camera, canvas);
-  controls.enableDamping = true;
+  controls.enableDamping = !initialReducedMotion;
   controls.dampingFactor = 0.075;
   controls.enablePan = false;
   controls.minDistance = MIN_DISTANCE;
@@ -290,7 +366,7 @@ export function createGlobeScene(
   );
   specularTexture.needsUpdate = true;
 
-  const globeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 96, 64);
+  const globeGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 192, 128);
   const globeMaterial = new THREE.MeshPhongMaterial({
     map: colorTexture,
     specularMap: specularTexture,
@@ -302,10 +378,103 @@ export function createGlobeScene(
   const globeMesh = new THREE.Mesh(globeGeometry, globeMaterial);
   scene.add(globeMesh);
 
+  // Keep the overview texture resident. Redraw only the camera's neighborhood
+  // once the user zooms close enough for individual atlas pixels to be visible.
+  const detailMaterial = globeMaterial.clone();
+  detailMaterial.map = null;
+  detailMaterial.specularMap = null;
+  detailMaterial.specular.multiplyScalar(0.12);
+  let detailSurface: THREE.Mesh<
+    THREE.SphereGeometry,
+    THREE.MeshPhongMaterial
+  > | null = null;
+  let detailWindow: {
+    lat: number;
+    lon: number;
+    latRadius: number;
+    lonRadius: number;
+    altitude: number;
+    aspect: number;
+  } | null = null;
+  let nextDetailCheck = 0;
+
+  const refreshDetailMap = (now: number, altitude: number) => {
+    if (altitude > 0.32) {
+      if (detailSurface) detailSurface.visible = false;
+      return;
+    }
+    if (now < nextDetailCheck) return;
+    nextDetailCheck = now + 180;
+    const { lat, lon } = vector3ToLatLon(
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+    );
+    const aspect = camera.aspect;
+    if (detailSurface && detailWindow) {
+      const lonDrift = Math.abs(
+        THREE.MathUtils.euclideanModulo(lon - detailWindow.lon + 180, 360) -
+          180,
+      );
+      if (
+        Math.abs(lat - detailWindow.lat) < detailWindow.latRadius * 0.2 &&
+        lonDrift < detailWindow.lonRadius * 0.2 &&
+        altitude > detailWindow.altitude * 0.64 &&
+        altitude < detailWindow.altitude * 1.18 &&
+        Math.abs(aspect / detailWindow.aspect - 1) < 0.08
+      ) {
+        detailSurface.visible = true;
+        return;
+      }
+    }
+
+    const latRadius =
+      THREE.MathUtils.radToDeg(
+        altitude * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)),
+      ) * 1.9;
+    const maxAbsLat = Math.min(89, Math.abs(lat) + latRadius);
+    const lonRadius = Math.min(
+      180,
+      (latRadius * aspect) / Math.cos(THREE.MathUtils.degToRad(maxAbsLat)),
+    );
+    const bounds = {
+      minLon: lon - lonRadius,
+      maxLon: lon + lonRadius,
+      minLat: Math.max(-90, lat - latRadius),
+      maxLat: Math.min(90, lat + latRadius),
+    };
+    const resolution = isCompact ? 1024 : 1536;
+    const width = Math.min(resolution, Math.ceil(resolution * aspect));
+    const height = Math.min(resolution, Math.ceil(resolution / aspect));
+    const map = createDetailMap(dataset.countries, bounds, width, height);
+    if (!map) return;
+    const texture = new THREE.CanvasTexture(map);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = colorTexture.anisotropy;
+    detailMaterial.map?.dispose();
+    detailMaterial.map = texture;
+    const geometry = patchGeometry(
+      bounds.minLon,
+      bounds.maxLat,
+      lonRadius * 2,
+      bounds.maxLat - bounds.minLat,
+      GLOBE_RADIUS * 1.00013,
+    );
+    if (detailSurface) {
+      detailSurface.geometry.dispose();
+      detailSurface.geometry = geometry;
+      detailSurface.visible = true;
+    } else {
+      detailSurface = new THREE.Mesh(geometry, detailMaterial);
+      scene.add(detailSurface);
+    }
+    detailWindow = { lat, lon, latRadius, lonRadius, altitude, aspect };
+  };
+
   // Crisp 3D vector borders directly over the sphere.
   const allBordersGeometry = buildLineSegmentsFromPaths(
     dataset.borders,
-    GLOBE_RADIUS * 1.0018,
+    GLOBE_RADIUS * 1.00045,
   );
   const allBordersMaterial = new THREE.LineBasicMaterial({
     color: 0x8cc0ff,
@@ -318,10 +487,32 @@ export function createGlobeScene(
   );
   scene.add(allBordersLines);
 
-  // Luminous 3D borders around visited countries.
-  const visitedBordersGeometry = buildCountryOutlineGeometry(
-    dataset.visitedCountries,
-    GLOBE_RADIUS * 1.0032,
+  // Shared Admin-1 edges are drawn once; distant regional borders fade away.
+  const regionBordersGeometry = buildLineSegmentsFromPaths(
+    dataset.regionBorders,
+    GLOBE_RADIUS * 1.00035,
+  );
+  const regionBordersMaterial = new THREE.LineBasicMaterial({
+    color: 0xb5d5eb,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const regionBorders = new THREE.LineSegments(
+    regionBordersGeometry,
+    regionBordersMaterial,
+  );
+  scene.add(regionBorders);
+
+  const visitedAreas: GlobeArea[] = [];
+  for (const country of dataset.visitedCountries) {
+    const regions = country.regions.filter((region) => region.visited);
+    if (regions.length) visitedAreas.push(...regions);
+    else visitedAreas.push(country);
+  }
+  const visitedBordersGeometry = buildOutlineGeometry(
+    visitedAreas,
+    GLOBE_RADIUS * 1.00055,
   );
   const visitedBordersMaterial = new THREE.LineBasicMaterial({
     color: 0x9effe6,
@@ -334,11 +525,12 @@ export function createGlobeScene(
   );
   scene.add(visitedBordersLines);
 
-  // Dynamic 3D highlight border for the currently selected country.
+  // Emphasize the selected country’s subdivisions above the worldwide border layer.
   const selectedBorderMaterial = new THREE.LineBasicMaterial({
     color: 0xf4fbff,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.48,
+    depthWrite: false,
   });
   let selectedBorderLines: THREE.LineSegments | null = null;
 
@@ -463,8 +655,9 @@ export function createGlobeScene(
   let frameId = 0;
   let reducedMotion = initialReducedMotion;
   let autoRotate = initialAutoRotate && !initialReducedMotion;
-  let selectedCountry: CountryRecord | null = null;
-  let hoveredCountry: CountryRecord | null = null;
+  let selectedSurface: ReturnType<typeof createHighlightSurface> = null;
+  let hoverSurface: ReturnType<typeof createHighlightSurface> = null;
+  let hoveredArea: GlobeArea | null = null;
   let flyAnim: FlyAnimation | null = null;
   let isPointerDown = false;
   let pointerDownX = 0;
@@ -476,35 +669,49 @@ export function createGlobeScene(
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
-  const updateSelectedVisuals = (country: CountryRecord | null) => {
+  const updateSelectedVisuals = (
+    country: CountryRecord | null,
+    region: RegionRecord | null,
+  ) => {
+    removeHighlight(scene, selectedSurface);
+    selectedSurface = null;
     if (selectedBorderLines) {
       scene.remove(selectedBorderLines);
       selectedBorderLines.geometry.dispose();
       selectedBorderLines = null;
     }
 
-    if (country) {
-      const geo = buildCountryOutlineGeometry([country], GLOBE_RADIUS * 1.0046);
-      selectedBorderLines = new THREE.LineSegments(geo, selectedBorderMaterial);
-      scene.add(selectedBorderLines);
+    const area = region ?? country;
+    focusBeacon.visible = Boolean(country && !region && !country.microstate);
+    if (!area || !country) return;
 
-      orientOnSurface(
-        focusBeacon,
-        country.lat,
-        country.lon,
-        GLOBE_RADIUS * 1.002,
-      );
-      focusRingMat.color.setHex(country.visited ? 0x9effee : 0xc7e2ff);
-      focusBeacon.visible = true;
-    } else {
-      focusBeacon.visible = false;
-    }
+    selectedSurface = createHighlightSurface(area, true);
+    if (selectedSurface) scene.add(selectedSurface);
 
-    dynamicTextures.updateHighlight(selectedCountry, hoveredCountry);
-    colorTexture.needsUpdate = true;
+    const outlines = region ? [region] : [country, ...country.regions];
+    const geometry = buildOutlineGeometry(outlines, GLOBE_RADIUS * 1.0007);
+    selectedBorderMaterial.opacity = region ? 0.94 : 0.32;
+    selectedBorderLines = new THREE.LineSegments(
+      geometry,
+      selectedBorderMaterial,
+    );
+    selectedBorderLines.renderOrder = 3;
+    scene.add(selectedBorderLines);
+
+    orientOnSurface(focusBeacon, area.lat, area.lon, GLOBE_RADIUS * 1.0006);
+    focusRingMat.color.setHex(area.visited ? 0x9effee : 0xc7e2ff);
+  };
+
+  const clearHover = () => {
+    if (!hoveredArea) return;
+    removeHighlight(scene, hoverSurface);
+    hoverSurface = null;
+    hoveredArea = null;
+    callbacks.onHoverCountry(null);
   };
 
   const startFlyTo = (lat: number, lon: number, targetDistance: number) => {
+    clearHover();
     const endVec = latLonToVector3(lat, lon, 1);
     const endDir = new THREE.Vector3(endVec.x, endVec.y, endVec.z).normalize();
     const clampedDist = Math.max(
@@ -532,32 +739,39 @@ export function createGlobeScene(
     };
   };
 
-  const pickCountryFromEvent = (event: PointerEvent): CountryRecord | null => {
+  const globeSphere = new THREE.Sphere(new THREE.Vector3(), GLOBE_RADIUS);
+  const globePoint = new THREE.Vector3();
+  const pickFromEvent = (event: PointerEvent): GlobeHit | null => {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
 
     ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
+    const point = raycaster.ray.intersectSphere(globeSphere, globePoint);
 
-    // Check microstate beacons first so San Marino & Vatican City are easy to pick.
-    const beaconHits = raycaster.intersectObjects(microstateHitTargets, false);
-    if (beaconHits.length > 0) {
-      const hitCountry = beaconHits[0].object.userData?.country as
-        | CountryRecord
-        | undefined;
-      if (hitCountry) return hitCountry;
+    // Prioritize visible beacons, including those just outside the globe's silhouette.
+    const [beacon] = raycaster.intersectObjects(microstateHitTargets, false);
+    if (
+      beacon &&
+      (!point || beacon.distance <= camera.position.distanceTo(point))
+    ) {
+      const country = beacon.object.userData.country as CountryRecord;
+      if (point && camera.position.length() < 1.15) {
+        const { lat, lon } = vector3ToLatLon(point.x, point.y, point.z);
+        return { country, region: findRegionAtLatLon(country, lat, lon) };
+      }
+      return { country, region: null };
     }
+    if (!point) return null;
 
-    const globeHits = raycaster.intersectObject(globeMesh, false);
-    if (globeHits.length === 0) return null;
-
-    const point = globeHits[0].point;
     const { lat, lon } = vector3ToLatLon(point.x, point.y, point.z);
-    // Scale microstate pick tolerance slightly with zoom distance.
-    const dist = camera.position.length();
-    const tolerance = Math.max(0.35, Math.min(1.1, (dist - 1.0) * 0.45));
-    return findCountryAtLatLon(dataset.countries, lat, lon, tolerance);
+    const altitude = camera.position.length() - GLOBE_RADIUS;
+    const tolerance = Math.min(1.1, altitude * 0.45);
+    const country = findCountryAtLatLon(dataset.countries, lat, lon, tolerance);
+    if (!country) return null;
+    const region = findRegionAtLatLon(country, lat, lon);
+    return { country, region };
   };
 
   const activePointers = new Set<number>();
@@ -586,11 +800,8 @@ export function createGlobeScene(
   const onPointerMove = (event: PointerEvent) => {
     if (event.pointerType === "touch") return;
     if (isPointerDown) {
-      if (hoveredCountry) {
-        hoveredCountry = null;
-        canvas.style.cursor = "grabbing";
-        callbacks.onHoverCountry(null);
-      }
+      canvas.style.cursor = "grabbing";
+      clearHover();
       return;
     }
 
@@ -598,30 +809,27 @@ export function createGlobeScene(
     if (now - lastHoverCheck < 32) return;
     lastHoverCheck = now;
 
-    const country = pickCountryFromEvent(event);
-    const rect = canvas.getBoundingClientRect();
-
-    if (country) {
-      canvas.style.cursor = "pointer";
-      if (hoveredCountry?.key !== country.key) {
-        hoveredCountry = country;
-        dynamicTextures.updateHighlight(selectedCountry, hoveredCountry);
-        colorTexture.needsUpdate = true;
-      }
-      callbacks.onHoverCountry({
-        country,
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top,
-      });
-    } else {
+    const hit = pickFromEvent(event);
+    if (!hit) {
       canvas.style.cursor = "grab";
-      if (hoveredCountry) {
-        hoveredCountry = null;
-        dynamicTextures.updateHighlight(selectedCountry, hoveredCountry);
-        colorTexture.needsUpdate = true;
-        callbacks.onHoverCountry(null);
-      }
+      clearHover();
+      return;
     }
+
+    canvas.style.cursor = "pointer";
+    const area = hit.region ?? hit.country;
+    if (hoveredArea !== area) {
+      removeHighlight(scene, hoverSurface);
+      hoverSurface = createHighlightSurface(area, false);
+      if (hoverSurface) scene.add(hoverSurface);
+      hoveredArea = area;
+    }
+    const rect = canvas.getBoundingClientRect();
+    callbacks.onHoverCountry({
+      ...hit,
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    });
   };
 
   const onPointerUp = (event: PointerEvent) => {
@@ -648,9 +856,10 @@ export function createGlobeScene(
       return;
     }
 
-    const picked = pickCountryFromEvent(event);
+    const picked = pickFromEvent(event);
     if (picked) {
-      callbacks.onSelectCountry(picked);
+      clearHover();
+      callbacks.onSelectCountry(picked.country, picked.region);
     }
   };
 
@@ -659,16 +868,12 @@ export function createGlobeScene(
     primaryPointerId = null;
     wasMultiTouch = false;
     isPointerDown = false;
-    if (hoveredCountry) {
-      hoveredCountry = null;
-      dynamicTextures.updateHighlight(selectedCountry, hoveredCountry);
-      colorTexture.needsUpdate = true;
-      callbacks.onHoverCountry(null);
-    }
+    clearHover();
   };
 
   const onWheel = () => {
     if (flyAnim) flyAnim = null;
+    clearHover();
     callbacks.onInteractionStart?.();
   };
 
@@ -722,11 +927,22 @@ export function createGlobeScene(
 
     // Scale orbit sensitivity smoothly as user zooms closer to small countries.
     const camDist = camera.position.length();
-    controls.rotateSpeed = Math.max(
-      0.18,
-      Math.min(0.68, (camDist - 1.0) * 0.34),
+    const altitude = camDist - GLOBE_RADIUS;
+    regionBordersMaterial.opacity =
+      0.28 * (1 - THREE.MathUtils.smoothstep(camDist, 1.35, 2.45));
+    regionBorders.visible = regionBordersMaterial.opacity > 0.01;
+    if (!flyAnim) refreshDetailMap(now, altitude);
+    const markerScale = Math.min(
+      1,
+      altitude * 0.34 + 0.65 * THREE.MathUtils.smoothstep(altitude, 0.35, 1.3),
     );
-    controls.autoRotate = autoRotate && !reducedMotion && !flyAnim;
+    for (const marker of beaconGroup.children)
+      marker.scale.setScalar(markerScale);
+    focusBeacon.scale.setScalar(markerScale);
+    controls.zoomSpeed = Math.min(0.85, altitude * 1.6);
+    controls.rotateSpeed = Math.max(0.008, Math.min(0.68, altitude * 0.34));
+    controls.autoRotate =
+      autoRotate && !reducedMotion && !flyAnim && !hoveredArea;
     controls.update();
 
     // Gentle pulse on microstate beacons and active focus ring.
@@ -792,6 +1008,7 @@ export function createGlobeScene(
   const onContextLost = (event: Event) => {
     event.preventDefault();
     contextLost = true;
+    clearHover();
     stopLoop();
   };
 
@@ -811,6 +1028,7 @@ export function createGlobeScene(
   canvas.addEventListener("pointerdown", onPointerDown);
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerup", onPointerUp);
+  canvas.addEventListener("pointercancel", onPointerLeave);
   canvas.addEventListener("pointerleave", onPointerLeave);
   canvas.addEventListener("wheel", onWheel, { passive: true });
   canvas.style.cursor = "grab";
@@ -819,11 +1037,12 @@ export function createGlobeScene(
   startLoop();
 
   return {
-    setSelectedCountry(country, animate = true) {
-      selectedCountry = country;
-      updateSelectedVisuals(country);
-      if (country && animate) {
-        startFlyTo(country.lat, country.lon, country.zoomDistance);
+    setSelectedCountry(country, region, animate = true) {
+      clearHover();
+      updateSelectedVisuals(country, region);
+      const area = region ?? country;
+      if (area && animate) {
+        startFlyTo(area.lat, area.lon, area.zoomDistance);
       }
     },
     flyToCountry(country) {
@@ -836,7 +1055,10 @@ export function createGlobeScene(
       const current = camera.position.length();
       const target = Math.max(
         MIN_DISTANCE,
-        Math.min(MAX_DISTANCE, current * multiplier),
+        Math.min(
+          MAX_DISTANCE,
+          GLOBE_RADIUS + (current - GLOBE_RADIUS) * multiplier,
+        ),
       );
       const { lat, lon } = vector3ToLatLon(
         camera.position.x,
@@ -851,7 +1073,14 @@ export function createGlobeScene(
     },
     setReducedMotion(reduced) {
       reducedMotion = reduced;
+      controls.enableDamping = !reduced;
       controls.autoRotate = autoRotate && !reducedMotion;
+      if (reduced && flyAnim) {
+        camera.position.copy(flyAnim.endDir).multiplyScalar(flyAnim.endDist);
+        flyAnim = null;
+        controls.update();
+        renderOnce();
+      }
     },
     dispose() {
       disposed = true;
@@ -863,12 +1092,16 @@ export function createGlobeScene(
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerLeave);
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
       controls.dispose();
 
       globeGeometry.dispose();
       globeMaterial.dispose();
+      detailSurface?.geometry.dispose();
+      detailMaterial.map?.dispose();
+      detailMaterial.dispose();
       colorTexture.dispose();
       specularTexture.dispose();
       allBordersGeometry.dispose();
@@ -879,6 +1112,10 @@ export function createGlobeScene(
         selectedBorderLines.geometry.dispose();
       }
       selectedBorderMaterial.dispose();
+      regionBordersGeometry.dispose();
+      regionBordersMaterial.dispose();
+      removeHighlight(scene, selectedSurface);
+      removeHighlight(scene, hoverSurface);
       outerAtmosphereGeo.dispose();
       outerAtmosphereMat.dispose();
       innerRimGeo.dispose();

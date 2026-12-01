@@ -1,4 +1,9 @@
-import type { CountryRecord, Ring } from "../model/world-data";
+import type {
+  BoundingBox,
+  CountryRecord,
+  RegionRecord,
+  Ring,
+} from "../model/world-data";
 
 export interface GlobeTexturePalette {
   oceanTop: string;
@@ -7,6 +12,7 @@ export interface GlobeTexturePalette {
   graticule: string;
   landFill: string;
   landStroke: string;
+  contextFill: string;
   visitedFill: string;
   visitedStroke: string;
   selectedVisitedFill: string;
@@ -23,12 +29,13 @@ const XMB_PALETTE: GlobeTexturePalette = {
   graticule: "rgba(130, 180, 255, 0.085)",
   landFill: "#1a3c78",
   landStroke: "rgba(132, 182, 255, 0.38)",
+  contextFill: "#36797d",
   visitedFill: "#20d6a0",
   visitedStroke: "rgba(176, 255, 232, 0.9)",
-  selectedVisitedFill: "#64ffd4",
-  selectedUnvisitedFill: "#5c9cff",
+  selectedVisitedFill: "rgba(142, 255, 222, 0.12)",
+  selectedUnvisitedFill: "rgba(130, 180, 255, 0.15)",
   selectedStroke: "rgba(240, 250, 255, 0.96)",
-  hoverFill: "rgba(190, 224, 255, 0.36)",
+  hoverFill: "rgba(190, 224, 255, 0.22)",
   hoverStroke: "rgba(230, 245, 255, 0.75)",
 };
 
@@ -59,23 +66,39 @@ function traceRing(
   }
 }
 
-function drawCountry(
+type GlobeArea = CountryRecord | RegionRecord;
+
+function drawArea(
   ctx: CanvasRenderingContext2D,
-  country: CountryRecord,
+  area: GlobeArea,
   width: number,
   height: number,
-  fillStyle: string,
+  fillStyle: string | null,
   strokeStyle: string,
   lineWidth: number,
+  bounds?: BoundingBox,
 ) {
-  ctx.beginPath();
-  for (const polygon of country.polygons) {
+  let hasPath = false;
+  for (const polygon of area.polygons) {
+    if (
+      bounds &&
+      (polygon.bbox.maxLon < bounds.minLon ||
+        polygon.bbox.minLon > bounds.maxLon ||
+        polygon.bbox.maxLat < bounds.minLat ||
+        polygon.bbox.minLat > bounds.maxLat)
+    )
+      continue;
+    if (!hasPath) ctx.beginPath();
+    hasPath = true;
     for (const ring of polygon.rings) {
       traceRing(ctx, ring, width, height);
     }
   }
-  ctx.fillStyle = fillStyle;
-  ctx.fill("evenodd");
+  if (!hasPath) return;
+  if (fillStyle) {
+    ctx.fillStyle = fillStyle;
+    ctx.fill("evenodd");
+  }
   if (lineWidth > 0) {
     ctx.strokeStyle = strokeStyle;
     ctx.lineWidth = lineWidth;
@@ -84,29 +107,129 @@ function drawCountry(
   }
 }
 
-export interface DynamicGlobeTextures {
-  colorCanvas: HTMLCanvasElement;
-  specularCanvas: HTMLCanvasElement;
-  updateHighlight: (
-    selected: CountryRecord | null,
-    hovered: CountryRecord | null,
-  ) => void;
+/** Rasterize just the selected area; crossing a border never uploads the full globe texture. */
+export function createAreaHighlight(area: GlobeArea, selected: boolean) {
+  if (!area.polygons.length) return null;
+  let west = 180,
+    east = -180,
+    south = 90,
+    north = -90;
+  for (const { bbox } of area.polygons) {
+    west = Math.min(west, bbox.minLon);
+    east = Math.max(east, bbox.maxLon);
+    south = Math.min(south, bbox.minLat);
+    north = Math.max(north, bbox.maxLat);
+  }
+  if (east <= west || north <= south) return null;
+
+  const lonSpan = east - west;
+  const latSpan = north - south;
+  const scale = 512 / Math.max(lonSpan, latSpan);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.ceil(lonSpan * scale));
+  canvas.height = Math.max(1, Math.ceil(latSpan * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const pxPerLon = canvas.width / lonSpan;
+  const pxPerLat = canvas.height / latSpan;
+  ctx.translate(-(west + 180) * pxPerLon, -(90 - north) * pxPerLat);
+  const selectedFill = area.visited
+    ? XMB_PALETTE.selectedVisitedFill
+    : XMB_PALETTE.selectedUnvisitedFill;
+  drawArea(
+    ctx,
+    area,
+    360 * pxPerLon,
+    180 * pxPerLat,
+    selected ? selectedFill : XMB_PALETTE.hoverFill,
+    selected ? XMB_PALETTE.selectedStroke : XMB_PALETTE.hoverStroke,
+    1.5,
+  );
+  return { canvas, west, north, lonSpan, latSpan };
+}
+
+/**
+ * A close view gets its own equirectangular map. Use the same regional polygons as
+ * picking and vector borders, including the surrounding ocean and unvisited land.
+ */
+export function createDetailMap(
+  countries: readonly CountryRecord[],
+  bounds: BoundingBox,
+  width: number,
+  height: number,
+) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const pxPerLon = width / (bounds.maxLon - bounds.minLon);
+  const pxPerLat = height / (bounds.maxLat - bounds.minLat);
+  const worldWidth = 360 * pxPerLon;
+  const worldHeight = 180 * pxPerLat;
+  ctx.translate(
+    -(bounds.minLon + 180) * pxPerLon,
+    -(90 - bounds.maxLat) * pxPerLat,
+  );
+  const ocean = ctx.createLinearGradient(0, 0, 0, worldHeight);
+  ocean.addColorStop(0, XMB_PALETTE.oceanTop);
+  ocean.addColorStop(0.5, XMB_PALETTE.oceanMid);
+  ocean.addColorStop(1, XMB_PALETTE.oceanBottom);
+  ctx.fillStyle = ocean;
+  ctx.fillRect(
+    (bounds.minLon + 180) * pxPerLon,
+    (90 - bounds.maxLat) * pxPerLat,
+    width,
+    height,
+  );
+
+  // A camera looking across the antimeridian sees parts of two world copies.
+  const firstCopy = Math.floor((bounds.minLon + 180) / 360);
+  const lastCopy = Math.ceil((bounds.maxLon + 180) / 360) - 1;
+  for (let copy = firstCopy; copy <= lastCopy; copy++) {
+    const localBounds = {
+      ...bounds,
+      minLon: bounds.minLon - copy * 360,
+      maxLon: bounds.maxLon - copy * 360,
+    };
+    ctx.save();
+    ctx.translate(copy * worldWidth, 0);
+    for (const country of countries) {
+      const byRegion = country.regions.some((region) => region.visited);
+      const areas = country.regions.length ? country.regions : [country];
+      for (const area of areas) {
+        const visited = byRegion ? area.visited : country.visited;
+        const fill = visited
+          ? XMB_PALETTE.visitedFill
+          : country.visited
+            ? XMB_PALETTE.contextFill
+            : XMB_PALETTE.landFill;
+        drawArea(
+          ctx,
+          area,
+          worldWidth,
+          worldHeight,
+          fill,
+          fill,
+          0.8,
+          localBounds,
+        );
+      }
+    }
+    ctx.restore();
+  }
+  return canvas;
 }
 
 export function createGlobeTextures(
   countries: readonly CountryRecord[],
   width: number,
   height: number,
-): DynamicGlobeTextures {
-  const baseCanvas = document.createElement("canvas");
-  baseCanvas.width = width;
-  baseCanvas.height = height;
-  const baseCtx = baseCanvas.getContext("2d");
-
+) {
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = width;
   colorCanvas.height = height;
-  const colorCtx = colorCanvas.getContext("2d");
+  const baseCtx = colorCanvas.getContext("2d");
 
   const specularCanvas = document.createElement("canvas");
   specularCanvas.width = Math.round(width / 2);
@@ -145,40 +268,55 @@ export function createGlobeTextures(
     baseCtx.lineTo(width, height * 0.5);
     baseCtx.stroke();
 
-    const baseStroke = Math.max(0.9, width / 2400);
-    const visitedStroke = Math.max(1.4, width / 1700);
-
-    // Draw unvisited countries first.
+    const outlineWidth = Math.max(0.65, width / 4000);
     for (const country of countries) {
-      if (country.visited) continue;
-      drawCountry(
+      if (!country.visited) {
+        drawArea(baseCtx, country, width, height, XMB_PALETTE.landFill, "", 0);
+        continue;
+      }
+
+      const visitedRegions = country.regions.filter((region) => region.visited);
+      if (visitedRegions.length) {
+        drawArea(
+          baseCtx,
+          country,
+          width,
+          height,
+          XMB_PALETTE.contextFill,
+          "",
+          0,
+        );
+      }
+
+      baseCtx.save();
+      baseCtx.shadowColor = "rgba(58, 255, 198, 0.55)";
+      baseCtx.shadowBlur = Math.max(2, width / 1000);
+      for (const area of visitedRegions.length ? visitedRegions : [country]) {
+        drawArea(
+          baseCtx,
+          area,
+          width,
+          height,
+          XMB_PALETTE.visitedFill,
+          XMB_PALETTE.visitedStroke,
+          outlineWidth,
+        );
+      }
+      baseCtx.restore();
+    }
+
+    // National outlines remain visible over adjacent regional fills.
+    for (const country of countries) {
+      drawArea(
         baseCtx,
         country,
         width,
         height,
-        XMB_PALETTE.landFill,
+        null,
         XMB_PALETTE.landStroke,
-        baseStroke,
+        outlineWidth,
       );
     }
-
-    // Draw visited countries with soft luminous glow.
-    baseCtx.save();
-    baseCtx.shadowColor = "rgba(58, 255, 198, 0.55)";
-    baseCtx.shadowBlur = Math.max(6, width / 320);
-    for (const country of countries) {
-      if (!country.visited) continue;
-      drawCountry(
-        baseCtx,
-        country,
-        width,
-        height,
-        XMB_PALETTE.visitedFill,
-        XMB_PALETTE.visitedStroke,
-        visitedStroke,
-      );
-    }
-    baseCtx.restore();
   }
 
   // Ocean specular map: oceans glossy (medium-bright), land softly matte.
@@ -188,7 +326,7 @@ export function createGlobeTextures(
     specCtx.fillStyle = "#888888";
     specCtx.fillRect(0, 0, sw, sh);
     for (const country of countries) {
-      drawCountry(
+      drawArea(
         specCtx,
         country,
         sw,
@@ -200,52 +338,5 @@ export function createGlobeTextures(
     }
   }
 
-  const updateHighlight = (
-    selected: CountryRecord | null,
-    hovered: CountryRecord | null,
-  ) => {
-    if (!colorCtx) return;
-    colorCtx.clearRect(0, 0, width, height);
-    colorCtx.drawImage(baseCanvas, 0, 0);
-
-    if (hovered && hovered.key !== selected?.key) {
-      drawCountry(
-        colorCtx,
-        hovered,
-        width,
-        height,
-        XMB_PALETTE.hoverFill,
-        XMB_PALETTE.hoverStroke,
-        Math.max(1.5, width / 1600),
-      );
-    }
-
-    if (selected) {
-      colorCtx.save();
-      colorCtx.shadowColor = selected.visited
-        ? "rgba(130, 255, 224, 0.85)"
-        : "rgba(145, 200, 255, 0.85)";
-      colorCtx.shadowBlur = Math.max(10, width / 220);
-      drawCountry(
-        colorCtx,
-        selected,
-        width,
-        height,
-        selected.visited
-          ? XMB_PALETTE.selectedVisitedFill
-          : XMB_PALETTE.selectedUnvisitedFill,
-        XMB_PALETTE.selectedStroke,
-        Math.max(2, width / 1200),
-      );
-      colorCtx.restore();
-    }
-  };
-
-  updateHighlight(null, null);
-
-  return {
-    colorCanvas,
-    specularCanvas,
-    updateHighlight,
-  };
+  return { colorCanvas, specularCanvas };
 }

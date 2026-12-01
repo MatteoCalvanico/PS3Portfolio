@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Continent } from "./data/travel-data";
 import {
   formatCoordinates,
+  loadRegionWorld,
   loadWorldDataset,
   searchCountries,
+  searchPlaces,
   type CountryFilter,
   type CountryRecord,
+  type RegionRecord,
 } from "./model/world-data";
 import TravelGlobeCanvas, {
   type TravelGlobeCanvasHandle,
@@ -17,26 +20,173 @@ interface TravelGlobeDialogProps {
   onClose: () => void;
 }
 
+type Place = CountryRecord | RegionRecord;
+const SEARCH_LIMIT = 60;
+
+function visitStatus(place: Place, country: CountryRecord) {
+  if (place.visited) return { label: "Visited", className: "visited" };
+  if (country.visited)
+    return { label: "Country visited", className: "country-visited" };
+  return { label: "Not yet visited", className: "" };
+}
+
+function PlaceDetails({
+  country,
+  region,
+  onSelect,
+  onCenter,
+  onClose,
+}: {
+  country: CountryRecord;
+  region: RegionRecord | null;
+  onSelect: (place: Place) => void;
+  onCenter?: () => void;
+  onClose: () => void;
+}) {
+  const place = region ?? country;
+  const visitedRegions = country.regions.filter((item) => item.visited);
+  const status = visitStatus(place, country);
+
+  return (
+    <article
+      className="travel-country-card"
+      aria-labelledby="travel-detail-title"
+    >
+      <div className="travel-card-top">
+        <span className={`travel-card-pill ${status.className}`}>
+          <span
+            className={`travel-status-dot ${status.className}`}
+            aria-hidden="true"
+          />
+          {status.label}
+        </span>
+        <button
+          type="button"
+          className="travel-card-close"
+          aria-label="Clear selection"
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </div>
+      <h2 id="travel-detail-title" aria-live="polite">
+        {place.name}
+        {region
+          ? ` · ${country.name}`
+          : country.isoAlpha2
+            ? ` (${country.isoAlpha2})`
+            : ""}
+      </h2>
+      <p className="travel-card-meta">
+        {country.continent}
+        {country.microstate ? " · Microstate beacon" : ""} ·{" "}
+        {formatCoordinates(place.lat, place.lon)}
+      </p>
+      {country.regions.length > 0 && (
+        <div className="travel-region-progress">
+          <label htmlFor="travel-region-progress">
+            {visitedRegions.length} / {country.regions.length} regions{" "}
+            {country.visited && !visitedRegions.length ? "recorded" : "visited"}
+          </label>
+          <progress
+            id="travel-region-progress"
+            value={visitedRegions.length}
+            max={country.regions.length}
+          />
+          {visitedRegions.length > 0 && (
+            <div
+              className="travel-region-chips"
+              role="group"
+              aria-label={`Visited regions in ${country.name}`}
+            >
+              {visitedRegions.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={item.key === region?.key}
+                  onClick={() => onSelect(item)}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <select
+            aria-label={`Explore a region in ${country.name}`}
+            value={region?.key ?? ""}
+            onChange={(event) => {
+              const next = country.regions.find(
+                (item) => item.key === event.target.value,
+              );
+              onSelect(next ?? country);
+            }}
+          >
+            <option value="">
+              {region ? `View all of ${country.name}` : "Explore a region…"}
+            </option>
+            {country.regions.map((item) => (
+              <option key={item.key} value={item.key}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {onCenter && (
+        <div className="travel-card-actions">
+          <button type="button" onClick={onCenter}>
+            Center on globe
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
 export default function TravelGlobeDialog({
   reducedMotion,
   onClose,
 }: TravelGlobeDialogProps) {
-  const dataset = useMemo(() => loadWorldDataset(), []);
+  const [dataset, setDataset] = useState(loadWorldDataset);
+  const [regionStatus, setRegionStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [attempt, setAttempt] = useState(0);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const canvasHandleRef = useRef<TravelGlobeCanvasHandle>(null);
+  const resultsRef = useRef<HTMLUListElement>(null);
+  const panelToggleRef = useRef<HTMLButtonElement>(null);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<CountryFilter>("visited");
   const [continentFilter, setContinentFilter] = useState<Continent | "all">(
     "all",
   );
-  const [selectedCountry, setSelectedCountry] = useState<CountryRecord | null>(
-    null,
-  );
+  const [selection, setSelection] = useState<{
+    countryKey: string;
+    regionKey?: string;
+  } | null>(null);
   const [autoRotate, setAutoRotate] = useState(() => !reducedMotion);
   const [webglFailed, setWebglFailed] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
-  const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    loadRegionWorld().then(
+      (world) => {
+        if (active) {
+          setDataset(world);
+          setRegionStatus("ready");
+        }
+      },
+      () => {
+        if (active) setRegionStatus("error");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -44,45 +194,78 @@ export default function TravelGlobeDialog({
     return () => dialog?.close();
   }, []);
 
-  // When typing a query while on the default "Visited" tab, search across all countries
-  // so users can immediately locate any country on Earth.
-  const effectiveFilter: CountryFilter =
-    query.trim().length > 0 && filter === "visited" ? "all" : filter;
+  const searching = Boolean(query.trim());
+  // Keep the country filters for browsing and search all places as soon as the user types.
+  const effectiveFilter: CountryFilter = searching ? "all" : filter;
 
-  const visibleCountries = useMemo(
-    () =>
-      searchCountries(
+  const countriesByKey = useMemo(
+    () => new Map(dataset.countries.map((country) => [country.key, country])),
+    [dataset.countries],
+  );
+  const selectedCountry = selection
+    ? (countriesByKey.get(selection.countryKey) ?? null)
+    : null;
+  const selectedRegion =
+    selectedCountry?.regions.find(
+      (item) => item.key === selection?.regionKey,
+    ) ?? null;
+  const matches = useMemo(() => {
+    if (!searching)
+      return searchCountries(
         dataset.countries,
-        query,
+        "",
         effectiveFilter,
         continentFilter,
-      ),
-    [dataset.countries, query, effectiveFilter, continentFilter],
-  );
-
-  const handleSelectCountry = useCallback((country: CountryRecord | null) => {
-    setSelectedCountry((previous) => {
-      if (country && previous?.key === country.key) {
-        canvasHandleRef.current?.flyToCountry(country);
-      }
-      return country;
+      );
+    if (continentFilter === "all")
+      return searchPlaces(dataset, query, SEARCH_LIMIT + 1);
+    return searchPlaces(dataset, query, Infinity).filter((place) => {
+      const country =
+        "countryKey" in place ? countriesByKey.get(place.countryKey) : place;
+      return country?.continent === continentFilter;
     });
-    if (country) {
-      setAutoRotate(false);
+  }, [
+    dataset,
+    searching,
+    query,
+    effectiveFilter,
+    continentFilter,
+    countriesByKey,
+  ]);
+  const visiblePlaces = searching ? matches.slice(0, SEARCH_LIMIT) : matches;
+
+  function handleSelect(place: Place | null) {
+    if (!place) {
+      setSelection(null);
+      return;
+    }
+    if (place.key === (selectedRegion ?? selectedCountry)?.key) {
+      canvasHandleRef.current?.flyToCountry(place);
+    }
+    setSelection(
+      "countryKey" in place
+        ? { countryKey: place.countryKey, regionKey: place.key }
+        : { countryKey: place.key },
+    );
+    setAutoRotate(false);
+    if (mobilePanelOpen) {
+      panelToggleRef.current?.focus();
       setMobilePanelOpen(false);
     }
-  }, []);
+  }
 
   const handleUserInteract = useCallback(() => {
     setAutoRotate(false);
   }, []);
 
   const handleResetView = useCallback(() => {
-    setSelectedCountry(null);
+    setSelection(null);
     canvasHandleRef.current?.resetView();
   }, []);
 
   const { stats } = dataset;
+  const waitingForMap = regionStatus === "loading" && attempt === 0;
+  const hasCanvas = !webglFailed && !waitingForMap;
 
   return (
     <dialog
@@ -110,8 +293,11 @@ export default function TravelGlobeDialog({
         <div className="travel-globe-heading">
           <h1 id="travel-globe-title">Travel Globe</h1>
           <p>
-            {stats.visitedCount} countries visited · {stats.visitedContinents}{" "}
-            continents · {stats.worldPercentage}% of the world
+            {stats.visitedCount} countries visited ·{" "}
+            {regionStatus === "ready" &&
+              `${stats.visitedRegionCount} regions · `}
+            {stats.visitedContinents} continents · {stats.worldPercentage}% of
+            the world
           </p>
         </div>
 
@@ -119,7 +305,9 @@ export default function TravelGlobeDialog({
           <button
             type="button"
             className="travel-panel-toggle"
+            ref={panelToggleRef}
             aria-expanded={mobilePanelOpen}
+            aria-controls="travel-explorer"
             onClick={() => setMobilePanelOpen((open) => !open)}
           >
             {mobilePanelOpen ? "Hide list" : "Explore"}
@@ -127,17 +315,13 @@ export default function TravelGlobeDialog({
           <button
             type="button"
             className="travel-action-autorotate"
-            disabled={reducedMotion || webglFailed}
+            disabled={reducedMotion || !hasCanvas}
             aria-pressed={autoRotate && !reducedMotion}
             onClick={() => setAutoRotate((value) => !value)}
           >
             Auto-rotate
           </button>
-          <button
-            type="button"
-            disabled={webglFailed}
-            onClick={handleResetView}
-          >
+          <button type="button" disabled={!hasCanvas} onClick={handleResetView}>
             Reset view
           </button>
         </div>
@@ -148,13 +332,14 @@ export default function TravelGlobeDialog({
           <button
             type="button"
             className="travel-sidebar-backdrop"
-            aria-label="Close country panel"
+            aria-label="Close explorer"
             onClick={() => setMobilePanelOpen(false)}
           />
         ) : null}
         <aside
+          id="travel-explorer"
           className={`travel-sidebar ${mobilePanelOpen ? "open" : ""}`}
-          aria-label="Travel statistics and country search"
+          aria-label="Travel statistics and place search"
         >
           <section className="travel-stats" aria-label="Travel statistics">
             <div className="travel-stats-grid">
@@ -162,7 +347,13 @@ export default function TravelGlobeDialog({
                 <span className="travel-stat-value accent">
                   {stats.visitedCount}
                 </span>
-                <span className="travel-stat-label">Visited</span>
+                <span className="travel-stat-label">Countries</span>
+              </div>
+              <div className="travel-stat-tile">
+                <span className="travel-stat-value accent">
+                  {regionStatus === "ready" ? stats.visitedRegionCount : "—"}
+                </span>
+                <span className="travel-stat-label">Regions</span>
               </div>
               <div className="travel-stat-tile">
                 <span className="travel-stat-value">
@@ -229,12 +420,9 @@ export default function TravelGlobeDialog({
                 type="search"
                 className="travel-search-input"
                 value={query}
-                placeholder="Search any country (e.g. Japan, USA, Vatican)…"
-                aria-label="Search countries"
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setHighlightedIndex(0);
-                }}
+                placeholder="Search countries and regions…"
+                aria-label="Search countries and regions"
+                onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
                   // Capture Escape while search has text so it clears the search
                   // instead of closing the entire fullscreen modal dialog.
@@ -242,29 +430,14 @@ export default function TravelGlobeDialog({
                     event.preventDefault();
                     event.stopPropagation();
                     setQuery("");
-                    setHighlightedIndex(0);
                     return;
                   }
-                  if (
-                    event.key === "ArrowDown" &&
-                    visibleCountries.length > 0
-                  ) {
+                  if (event.key === "ArrowDown" && visiblePlaces.length > 0) {
                     event.preventDefault();
-                    setHighlightedIndex((index) =>
-                      Math.min(index + 1, visibleCountries.length - 1),
-                    );
-                  } else if (
-                    event.key === "ArrowUp" &&
-                    visibleCountries.length > 0
-                  ) {
+                    resultsRef.current?.querySelector("button")?.focus();
+                  } else if (event.key === "Enter" && visiblePlaces[0]) {
                     event.preventDefault();
-                    setHighlightedIndex((index) => Math.max(index - 1, 0));
-                  } else if (
-                    event.key === "Enter" &&
-                    visibleCountries[highlightedIndex]
-                  ) {
-                    event.preventDefault();
-                    handleSelectCountry(visibleCountries[highlightedIndex]);
+                    handleSelect(visiblePlaces[0]);
                   }
                 }}
               />
@@ -282,7 +455,6 @@ export default function TravelGlobeDialog({
                 onClick={() => {
                   setFilter("visited");
                   setQuery("");
-                  setHighlightedIndex(0);
                 }}
               >
                 Visited ({stats.visitedCount})
@@ -293,7 +465,6 @@ export default function TravelGlobeDialog({
                 aria-pressed={effectiveFilter === "all"}
                 onClick={() => {
                   setFilter("all");
-                  setHighlightedIndex(0);
                 }}
               >
                 All ({stats.totalCount})
@@ -310,37 +481,66 @@ export default function TravelGlobeDialog({
             ) : null}
           </div>
 
-          {visibleCountries.length > 0 ? (
-            <ul className="travel-country-list" aria-label="Matching countries">
-              {visibleCountries.map((country, index) => {
-                const isSelected = selectedCountry?.key === country.key;
-                const isKeyboardActive =
-                  query.trim().length > 0 && index === highlightedIndex;
+          {visiblePlaces.length > 0 ? (
+            <ul
+              ref={resultsRef}
+              className="travel-country-list"
+              aria-label="Matching places"
+            >
+              {visiblePlaces.map((place) => {
+                const country =
+                  "countryKey" in place
+                    ? countriesByKey.get(place.countryKey)
+                    : place;
+                if (!country) return null;
+                const isSelected =
+                  (selectedRegion ?? selectedCountry)?.key === place.key;
+                const status = visitStatus(place, country);
                 return (
-                  <li key={country.key} className="travel-country-item">
+                  <li key={place.key} className="travel-country-item">
                     <button
                       type="button"
-                      className={`travel-country-button ${isSelected || isKeyboardActive ? "selected" : ""}`}
+                      className={`travel-country-button ${isSelected ? "selected" : ""}`}
                       aria-current={isSelected ? "true" : undefined}
-                      onClick={() => handleSelectCountry(country)}
+                      onClick={() => handleSelect(place)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "ArrowDown" &&
+                          event.key !== "ArrowUp"
+                        )
+                          return;
+                        event.preventDefault();
+                        const row = event.currentTarget.closest("li");
+                        const next =
+                          event.key === "ArrowDown"
+                            ? row?.nextElementSibling
+                            : row?.previousElementSibling;
+                        next?.querySelector("button")?.focus();
+                      }}
                     >
                       <span className="travel-country-main">
                         <span
-                          className={`travel-status-dot ${country.visited ? "visited" : ""}`}
+                          className={`travel-status-dot ${status.className}`}
                           aria-hidden="true"
                         />
                         <span className="travel-country-text">
                           <span className="travel-country-name">
-                            {country.name}
+                            {place.name}
                           </span>
                           <span className="travel-country-sub">
-                            {country.continent}
+                            {"countryKey" in place
+                              ? country.name
+                              : country.continent}
                             {country.microstate ? " · Microstate" : ""}
                           </span>
                         </span>
                       </span>
                       {country.visited ? (
-                        <span className="travel-country-badge">Visited</span>
+                        <span
+                          className={`travel-country-badge ${status.className}`}
+                        >
+                          {status.label}
+                        </span>
                       ) : null}
                     </button>
                   </li>
@@ -349,7 +549,11 @@ export default function TravelGlobeDialog({
             </ul>
           ) : (
             <div className="travel-empty-state" role="status">
-              <p>No countries match “{query || continentFilter}”.</p>
+              <p>
+                {regionStatus === "loading" && searching
+                  ? "Searching countries while regions load…"
+                  : `No places match “${query || continentFilter}”.`}
+              </p>
               <button
                 type="button"
                 onClick={() => {
@@ -364,8 +568,37 @@ export default function TravelGlobeDialog({
           )}
 
           <footer className="travel-sidebar-footer">
+            <div className="travel-legend" role="group" aria-label="Map legend">
+              <span>
+                <i className="travel-legend-swatch visited" />
+                Visited region
+              </span>
+              <span>
+                <i className="travel-legend-swatch country-visited" />
+                Other regions in a visited country
+              </span>
+              <span>
+                <i className="travel-legend-swatch unvisited" />
+                Unvisited
+              </span>
+              <span>
+                <i className="travel-legend-swatch beacon" />
+                Microstate
+              </span>
+            </div>
+            <a
+              href={`${import.meta.env.BASE_URL}data/travel/attribution.txt`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              © OpenStreetMap contributors · Map credits
+            </a>
             <span>
-              {visibleCountries.length} of {stats.totalCount} shown
+              {searching
+                ? matches.length > SEARCH_LIMIT
+                  ? `First ${SEARCH_LIMIT} matches`
+                  : `${matches.length} matching places`
+                : `${visiblePlaces.length} of ${stats.totalCount} countries`}
             </span>
           </footer>
         </aside>
@@ -381,77 +614,63 @@ export default function TravelGlobeDialog({
               </p>
               <p>
                 Interactive 3D globe rendering requires WebGL, which is
-                unavailable right now. You can still browse all{" "}
-                {stats.visitedCount} visited countries and statistics in the
-                panel.
+                unavailable right now. Use the explorer to search countries and
+                regions and view their details.
               </p>
+            </div>
+          ) : waitingForMap ? (
+            <div className="travel-webgl-fallback" role="status">
+              <p>Loading regional map…</p>
             </div>
           ) : (
             <TravelGlobeCanvas
               ref={canvasHandleRef}
               dataset={dataset}
               selectedCountry={selectedCountry}
+              selectedRegion={selectedRegion}
               reducedMotion={reducedMotion}
               autoRotate={autoRotate}
-              onSelectCountry={handleSelectCountry}
+              onSelectCountry={(country, region) =>
+                handleSelect(region ?? country)
+              }
               onUserInteract={handleUserInteract}
               onWebGLError={() => setWebglFailed(true)}
             />
           )}
 
-          {selectedCountry ? (
-            <article
-              className="travel-country-card"
-              aria-live="polite"
-              aria-label={`Selected country: ${selectedCountry.name}`}
-            >
-              <div className="travel-card-top">
-                <span
-                  className={`travel-card-pill ${selectedCountry.visited ? "visited" : ""}`}
-                >
-                  <span
-                    className={`travel-status-dot ${selectedCountry.visited ? "visited" : ""}`}
-                    aria-hidden="true"
-                  />
-                  {selectedCountry.visited ? "Visited" : "Not yet visited"}
-                </span>
-                <button
-                  type="button"
-                  className="travel-card-close"
-                  aria-label="Clear selected country"
-                  onClick={() => setSelectedCountry(null)}
-                >
-                  ×
-                </button>
-              </div>
-              <h2>
-                {selectedCountry.name}
-                {selectedCountry.isoAlpha2
-                  ? ` (${selectedCountry.isoAlpha2})`
-                  : ""}
-              </h2>
-              <p className="travel-card-meta">
-                {selectedCountry.continent}
-                {selectedCountry.microstate ? " · Microstate beacon" : ""}
-                <br />
-                {formatCoordinates(selectedCountry.lat, selectedCountry.lon)}
-              </p>
-              {!webglFailed ? (
-                <div className="travel-card-actions">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      canvasHandleRef.current?.flyToCountry(selectedCountry)
-                    }
-                  >
-                    Center on globe
-                  </button>
-                </div>
-              ) : null}
-            </article>
-          ) : null}
+          {regionStatus === "error" && (
+            <div className="travel-region-error" role="status">
+              Regional map unavailable.
+              <button
+                type="button"
+                onClick={() => {
+                  setRegionStatus("loading");
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
-          {!webglFailed ? (
+          {selectedCountry && (
+            <PlaceDetails
+              country={selectedCountry}
+              region={selectedRegion}
+              onSelect={handleSelect}
+              onClose={() => handleSelect(null)}
+              onCenter={
+                hasCanvas
+                  ? () =>
+                      canvasHandleRef.current?.flyToCountry(
+                        selectedRegion ?? selectedCountry,
+                      )
+                  : undefined
+              }
+            />
+          )}
+
+          {hasCanvas ? (
             <div className="travel-stage-hud">
               <div
                 className="travel-zoom-controls"
@@ -484,21 +703,8 @@ export default function TravelGlobeDialog({
                 </button>
               </div>
 
-              <div className="travel-legend" aria-hidden="true">
-                <span>
-                  <i className="travel-legend-swatch visited" /> Visited (
-                  {stats.visitedCount})
-                </span>
-                <span>
-                  <i className="travel-legend-swatch unvisited" /> Other
-                </span>
-                <span>
-                  <i className="travel-legend-swatch beacon" /> Microstate
-                </span>
-              </div>
-
               <p className="travel-stage-hint">
-                Drag to rotate · Scroll to zoom · Click any country
+                Drag to rotate · Scroll to zoom · Select a country or region
               </p>
             </div>
           ) : null}

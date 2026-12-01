@@ -1,14 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { VISITED_REGION_IDS } from "./data/visited-regions";
 import {
   CONTINENT_BY_RAW_NAME,
   VISITED_ALPHA2_CODES,
 } from "./data/travel-data";
 import {
   findCountryAtLatLon,
+  findRegionAtLatLon,
   latLonToVector3,
+  loadRegionWorld,
   loadWorldDataset,
   searchCountries,
+  searchPlaces,
   vector3ToLatLon,
+  withRegionTopology,
+  type RegionTopology,
 } from "./model/world-data";
 
 describe("travel world dataset", () => {
@@ -75,6 +82,143 @@ describe("travel world dataset", () => {
     expect(sanMarino?.microstate).toBe(true);
     expect(vatican?.visited).toBe(true);
     expect(vatican?.microstate).toBe(true);
+  });
+});
+
+describe("regional travel atlas", () => {
+  const topology: RegionTopology = JSON.parse(
+    readFileSync(
+      new URL("../../../public/data/travel/regions.topo.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const base = loadWorldDataset();
+  const world = withRegionTopology(base, topology);
+  const countryByCode = (code: string) =>
+    world.countries.find((country) => country.isoAlpha2 === code)!;
+
+  it("links worldwide subdivision IDs to countries without modifying the country-only fallback", () => {
+    expect(
+      world.countries.filter((country) => country.regions.length).length,
+    ).toBeGreaterThan(175);
+    expect(world.regions.length).toBeGreaterThan(2500);
+    expect(base.regions).toHaveLength(0);
+    expect(new Set(world.regions.map((region) => region.key)).size).toBe(
+      world.regions.length,
+    );
+    expect(world.regionBorders.length).toBeGreaterThan(0);
+    for (const country of world.countries) {
+      expect(
+        country.regions.every((region) => region.countryKey === country.key),
+      ).toBe(true);
+    }
+  });
+
+  it("counts confirmed visits once at each level, including whole-country visits", () => {
+    const recorded = new Set(
+      world.regions
+        .filter((region) => region.visited)
+        .map((region) => region.key),
+    );
+    expect([...VISITED_REGION_IDS].filter((key) => !recorded.has(key))).toEqual(
+      [],
+    );
+    expect(world.stats.visitedCount).toBe(23);
+    expect(world.stats.visitedRegionCount).toBe(recorded.size);
+    const italy = countryByCode("IT");
+    expect(italy.regions).toHaveLength(20);
+    expect(
+      italy.regions
+        .filter((region) => !region.visited)
+        .map((region) => region.key)
+        .sort(),
+    ).toEqual(["IT-67", "IT-75", "IT-77", "IT-78", "IT-88"]);
+    for (const [code, total] of [
+      ["CY", 6],
+      ["SM", 9],
+    ] as const) {
+      const country = countryByCode(code);
+      expect(country.regions).toHaveLength(total);
+      expect(country.regions.every((region) => region.visited)).toBe(true);
+    }
+    expect(countryByCode("VA")).toMatchObject({
+      visited: true,
+      microstate: true,
+      regions: [],
+    });
+    expect(
+      countryByCode("RO").regions.filter((region) => region.visited),
+    ).toHaveLength(11);
+    expect(
+      countryByCode("JP").regions.filter((region) => region.visited),
+    ).toHaveLength(6);
+  });
+
+  it.each([
+    ["IT", 45.4642, 9.19, "IT-25", true], // Milan
+    ["IT", 41.1171, 16.8719, "IT-75", false], // Bari
+    ["JP", 35.232, 139.106, "JP-14", true], // Hakone
+    ["US", 38.8977, -77.0365, "US-DC", true],
+    ["US", 40.713, -74.006, "US-NY", true], // Lower Manhattan
+    ["GR", 39.623, 19.921, "GR-F", true], // Corfu town
+    ["US", 37.775, -122.419, "US-CA", true], // San Francisco
+    ["IE", 53.35, -6.26, "IE-D", true], // Dublin
+    ["ES", 39.86, -4.03, "ES-CM", true], // Toledo
+    ["AU", -25.3444, 131.0369, "AU-NT", true], // Uluṟu
+    ["MA", 31.08, -4.01, "MA-08", true], // Merzouga
+    ["CY", 35.335, 33.318, "CY-06", true], // Kyrenia, northern Cyprus
+  ] as const)("picks %s at (%d, %d) as %s", (code, lat, lon, key, visited) => {
+    const country = findCountryAtLatLon(world.countries, lat, lon);
+    expect(country?.isoAlpha2).toBe(code);
+    expect(findRegionAtLatLon(country!, lat, lon)).toMatchObject({
+      key,
+      visited,
+    });
+  });
+
+  it("searches subdivision names, multilingual aliases, city names and ISO codes", () => {
+    for (const [term, expected] of [
+      ["California", "US-CA"],
+      ["Toscana", "IT-52"],
+      ["Tuscany", "IT-52"],
+      ["Kyoto", "JP-26"],
+      ["Kamakura", "JP-14"],
+      ["Parigi", "FR-IDF"],
+      ["US-DC", "US-DC"],
+    ]) {
+      expect(searchPlaces(world, term, 1)[0]?.key).toBe(expected);
+    }
+    expect(searchPlaces(world, "Giappone")[0]?.name).toBe("Japan");
+  });
+
+  it("derives a country visit from its regions", () => {
+    const countries = base.countries.map((country) => ({
+      ...country,
+      visited: false,
+    }));
+    const rebuilt = withRegionTopology({ ...base, countries }, topology);
+    expect(
+      rebuilt.visitedCountries.find((country) => country.isoAlpha2 === "IT")
+        ?.visited,
+    ).toBe(true);
+  });
+
+  it("retries a failed download and shares a successful request across sessions", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(topology));
+    vi.stubGlobal("fetch", request);
+    try {
+      await expect(loadRegionWorld()).rejects.toThrow("503");
+      const first = loadRegionWorld();
+      expect(loadRegionWorld()).toBe(first);
+      expect((await first).regions.length).toBe(world.regions.length);
+      expect(loadRegionWorld()).toBe(first);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

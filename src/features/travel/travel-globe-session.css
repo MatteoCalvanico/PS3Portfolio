@@ -1,0 +1,66 @@
+.travel-globe-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #050f26ee;
+  color: #eef5ff;
+  font-size: 18px;
+}
+
+.travel-globe-loading span {
+  font-size: 13px;
+  color: #a9c2e8;
+}
+
+/* Detail view launcher button */
+.travel-launcher {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 20px;
+}
+
+.explore-globe {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 22px;
+  border: 1px solid #8ee8ff78;
+  background: linear-gradient(135deg, #2b6be62e, #20d6a026);
+  font-size: 18px;
+  color: #f6fbff;
+  text-shadow: var(--text-shadow);
+  transition:
+    background 180ms,
+    border-color 180ms,
+    box-shadow 180ms;
+}
+
+.explore-globe:hover {
+  background: linear-gradient(135deg, #3c82ff42, #20d6a03b);
+  border-color: #a9f4ffaa;
+  box-shadow: 0 0 20px #52b8ff2e;
+}
+
+.travel-launcher-meta {
+  font-size: 13px;
+  color: #bfd3f2;
+}
+
+@media (max-width: 640px) {
+  .travel-launcher {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .explore-globe {
+    justify-content: center;
+    min-height: 48px;
+  }
+}
