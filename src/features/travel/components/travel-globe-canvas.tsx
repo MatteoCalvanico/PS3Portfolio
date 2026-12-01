@@ -1,6 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Ref } from "react";
-import type { CountryRecord, WorldDataset } from "../model/world-data";
+import type {
+  CountryRecord,
+  RegionRecord,
+  WorldDataset,
+} from "../model/world-data";
 import {
   createGlobeScene,
   type GlobeSceneController,
@@ -8,7 +12,7 @@ import {
 } from "../rendering/globe-scene";
 
 export interface TravelGlobeCanvasHandle {
-  flyToCountry: (country: CountryRecord) => void;
+  flyToCountry: (area: CountryRecord | RegionRecord) => void;
   resetView: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -18,9 +22,13 @@ interface TravelGlobeCanvasProps {
   ref?: Ref<TravelGlobeCanvasHandle>;
   dataset: WorldDataset;
   selectedCountry: CountryRecord | null;
+  selectedRegion: RegionRecord | null;
   reducedMotion: boolean;
   autoRotate: boolean;
-  onSelectCountry: (country: CountryRecord | null) => void;
+  onSelectCountry: (
+    country: CountryRecord | null,
+    region: RegionRecord | null,
+  ) => void;
   onUserInteract: () => void;
   onWebGLError: () => void;
 }
@@ -29,6 +37,7 @@ export default function TravelGlobeCanvas({
   ref,
   dataset,
   selectedCountry,
+  selectedRegion,
   reducedMotion,
   autoRotate,
   onSelectCountry,
@@ -62,8 +71,8 @@ export default function TravelGlobeCanvas({
       reducedMotion,
       autoRotate,
       {
-        onSelectCountry: (country) =>
-          callbacksRef.current.onSelectCountry(country),
+        onSelectCountry: (country, region) =>
+          callbacksRef.current.onSelectCountry(country, region),
         onHoverCountry: setHover,
         onInteractionStart: () => callbacksRef.current.onUserInteract(),
         onWebGLError: () => callbacksRef.current.onWebGLError(),
@@ -80,8 +89,12 @@ export default function TravelGlobeCanvas({
   }, [dataset]);
 
   useEffect(() => {
-    controllerRef.current?.setSelectedCountry(selectedCountry, true);
-  }, [selectedCountry]);
+    controllerRef.current?.setSelectedCountry(
+      selectedCountry,
+      selectedRegion,
+      true,
+    );
+  }, [dataset, selectedCountry, selectedRegion]);
 
   useEffect(() => {
     controllerRef.current?.setAutoRotate(autoRotate);
@@ -110,6 +123,10 @@ export default function TravelGlobeCanvas({
     [],
   );
 
+  const area = hover?.region ?? hover?.country;
+  const countryVisited = Boolean(
+    hover?.region && hover.country.visited && !hover.region.visited,
+  );
   return (
     <div ref={containerRef} className="travel-globe-stage-inner">
       {hover ? (
@@ -121,11 +138,19 @@ export default function TravelGlobeCanvas({
           aria-hidden="true"
         >
           <span
-            className={`travel-status-dot ${hover.country.visited ? "visited" : ""}`}
+            className={`travel-status-dot ${area?.visited ? "visited" : countryVisited ? "country-visited" : ""}`}
           />
-          <span className="travel-tooltip-name">{hover.country.name}</span>
+          <span className="travel-tooltip-name">
+            {hover.region
+              ? `${hover.region.name} · ${hover.country.name}`
+              : hover.country.name}
+          </span>
           <span className="travel-tooltip-meta">
-            {hover.country.visited ? "Visited" : hover.country.continent}
+            {area?.visited
+              ? "Visited"
+              : countryVisited
+                ? "Country visited"
+                : "Not yet visited"}
           </span>
         </div>
       ) : null}

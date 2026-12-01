@@ -1,6 +1,12 @@
-import { feature, mesh } from "topojson-client";
+import { feature, mergeArcs, mesh } from "topojson-client";
+import type { Geometry } from "geojson";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import countriesTopology from "world-atlas/countries-50m.json";
+import {
+  FULLY_VISITED_COUNTRIES,
+  REGION_SEARCH_ALIASES,
+  VISITED_REGION_IDS,
+} from "../data/visited-regions";
 import {
   CONTINENT_BY_RAW_NAME,
   DISPLAY_NAME_OVERRIDES,
@@ -29,21 +35,30 @@ export interface CountryPolygon {
   bbox: BoundingBox;
 }
 
-export interface CountryRecord {
+interface MapPlace {
   key: string;
-  isoNumeric: string | null;
-  isoAlpha2: string | null;
   name: string;
-  rawName: string;
-  continent: Continent;
   visited: boolean;
-  microstate: boolean;
   lat: number;
   lon: number;
   zoomDistance: number;
   aliases: readonly string[];
   searchTokens: string;
   polygons: readonly CountryPolygon[];
+}
+
+export interface RegionRecord extends MapPlace {
+  countryKey: string;
+}
+
+export interface CountryRecord extends MapPlace {
+  isoNumeric: string | null;
+  isoAlpha2: string | null;
+  rawName: string;
+  continent: Continent;
+  microstate: boolean;
+  regions: readonly RegionRecord[];
+  bounds: BoundingBox;
 }
 
 export interface ContinentStat {
@@ -54,6 +69,7 @@ export interface ContinentStat {
 
 export interface TravelStats {
   visitedCount: number;
+  visitedRegionCount: number;
   totalCount: number;
   worldPercentage: number;
   visitedContinents: number;
@@ -63,8 +79,10 @@ export interface TravelStats {
 
 export interface WorldDataset {
   countries: readonly CountryRecord[];
+  regions: readonly RegionRecord[];
   visitedCountries: readonly CountryRecord[];
   borders: readonly (readonly LngLat[])[];
+  regionBorders: readonly (readonly LngLat[])[];
   stats: TravelStats;
 }
 
@@ -74,6 +92,16 @@ interface CountryProps {
 
 type WorldTopology = Topology<{
   countries: GeometryCollection<CountryProps>;
+}>;
+
+interface RegionProps {
+  country: string;
+  name: string;
+  aliases?: string[];
+}
+
+export type RegionTopology = Topology<{
+  regions: GeometryCollection<RegionProps>;
 }>;
 
 const DEG2RAD = Math.PI / 180;
@@ -182,6 +210,36 @@ function computeZoomDistance(maxSpanDeg: number, microstate: boolean): number {
   return 2.75;
 }
 
+/** Use the largest land polygon so offshore islands do not pull the camera away. */
+function measureGeometry(geometry: Geometry) {
+  const coordinates =
+    geometry.type === "Polygon"
+      ? [geometry.coordinates]
+      : geometry.type === "MultiPolygon"
+        ? geometry.coordinates
+        : [];
+  const polygons: CountryPolygon[] = [];
+  let largestArea = -1;
+  let lat = 0;
+  let lon = 0;
+  let span = 10;
+
+  for (const coordinatesOfPolygon of coordinates) {
+    const rings = coordinatesOfPolygon as unknown as PolygonCoords;
+    if (!rings[0]?.length) continue;
+    const { bbox, area, centroidLat, centroidLon } = ringBoundsAndArea(
+      rings[0],
+    );
+    polygons.push({ bbox, rings });
+    if (area <= largestArea) continue;
+    largestArea = area;
+    lat = centroidLat;
+    lon = centroidLon;
+    span = Math.max(bbox.maxLon - bbox.minLon, bbox.maxLat - bbox.minLat);
+  }
+  return { polygons, lat, lon, span };
+}
+
 function pointInRing(lon: number, lat: number, ring: Ring): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -200,20 +258,29 @@ function pointInRing(lon: number, lat: number, ring: Ring): boolean {
   return inside;
 }
 
+function boundsContain(bounds: BoundingBox, lon: number, lat: number): boolean {
+  return (
+    lat >= bounds.minLat &&
+    lat <= bounds.maxLat &&
+    lon >= bounds.minLon &&
+    lon <= bounds.maxLon
+  );
+}
+
+function extendBounds(bounds: BoundingBox, box: BoundingBox): void {
+  bounds.minLon = Math.min(bounds.minLon, box.minLon);
+  bounds.minLat = Math.min(bounds.minLat, box.minLat);
+  bounds.maxLon = Math.max(bounds.maxLon, box.maxLon);
+  bounds.maxLat = Math.max(bounds.maxLat, box.maxLat);
+}
+
 function pointInPolygon(
   lon: number,
   lat: number,
   polygon: CountryPolygon,
 ): boolean {
   const { bbox, rings } = polygon;
-  if (
-    lat < bbox.minLat ||
-    lat > bbox.maxLat ||
-    lon < bbox.minLon ||
-    lon > bbox.maxLon
-  ) {
-    return false;
-  }
+  if (!boundsContain(bbox, lon, lat)) return false;
   if (!rings.length || !pointInRing(lon, lat, rings[0])) return false;
   for (let i = 1; i < rings.length; i++) {
     if (pointInRing(lon, lat, rings[i])) return false;
@@ -259,6 +326,7 @@ export function findCountryAtLatLon(
   if (closestMicrostate) return closestMicrostate;
 
   for (const country of countries) {
+    if (!boundsContain(country.bounds, lon, lat)) continue;
     for (const polygon of country.polygons) {
       if (pointInPolygon(lon, lat, polygon)) {
         return country;
@@ -266,7 +334,27 @@ export function findCountryAtLatLon(
     }
   }
 
+  // The regional atlas retains coastal islands omitted by the coarser national layer.
+  for (const country of countries) {
+    if (
+      boundsContain(country.bounds, lon, lat) &&
+      findRegionAtLatLon(country, lat, lon)
+    )
+      return country;
+  }
   return null;
+}
+
+export function findRegionAtLatLon(
+  country: CountryRecord,
+  lat: number,
+  lon: number,
+): RegionRecord | null {
+  return (
+    country.regions.find((region) =>
+      region.polygons.some((polygon) => pointInPolygon(lon, lat, polygon)),
+    ) ?? null
+  );
 }
 
 export function computeTravelStats(
@@ -294,6 +382,11 @@ export function computeTravelStats(
 
   return {
     visitedCount,
+    visitedRegionCount: countries.reduce(
+      (count, country) =>
+        count + country.regions.filter((region) => region.visited).length,
+      0,
+    ),
     totalCount,
     worldPercentage:
       totalCount > 0 ? Math.round((visitedCount / totalCount) * 100) : 0,
@@ -352,13 +445,68 @@ export function searchCountries(
   });
 }
 
+export function searchPlaces(
+  world: WorldDataset,
+  query: string,
+  limit = 60,
+): (CountryRecord | RegionRecord)[] {
+  const term = normalizeText(query);
+  if (!term) return searchCountries(world.countries, "").slice(0, limit);
+  const matches = [...world.countries, ...world.regions]
+    .filter((place) => place.searchTokens.includes(term))
+    .map((place) => {
+      const name = normalizeText(place.name);
+      const code = "countryKey" in place ? place.key : place.isoAlpha2;
+      const exactAlias = place.aliases.some(
+        (alias) => normalizeText(alias) === term,
+      );
+      let rank = 3;
+      if (name === term || code?.toLowerCase() === term) rank = 0;
+      else if (exactAlias) rank = 1;
+      else if (name.startsWith(term)) rank = 2;
+      return { place, rank };
+    });
+  matches.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      Number(b.place.visited) - Number(a.place.visited) ||
+      Number("countryKey" in a.place) - Number("countryKey" in b.place) ||
+      a.place.name.localeCompare(b.place.name),
+  );
+  return matches.slice(0, limit).map((match) => match.place);
+}
+
 let cachedDataset: WorldDataset | null = null;
 
 export function buildWorldDataset(
   topology: WorldTopology = countriesTopology as unknown as WorldTopology,
 ): WorldDataset {
-  const collection = feature(topology, topology.objects.countries);
-  const borderMesh = mesh(topology, topology.objects.countries);
+  const source = topology.objects.countries;
+  // The travel log counts Cyprus once. World Atlas splits its land into two features.
+  const cyprusParts = source.geometries
+    .filter((item) => item.type === "Polygon" || item.type === "MultiPolygon")
+    .filter(
+      (item) =>
+        String(item.id) === "196" || item.properties?.name === "N. Cyprus",
+    );
+  const countriesObject =
+    cyprusParts.length === 2
+      ? {
+          ...source,
+          geometries: [
+            ...source.geometries.filter(
+              (item) => !cyprusParts.some((part) => part === item),
+            ),
+            {
+              ...mergeArcs(topology, cyprusParts),
+              id: "196",
+              properties: { name: "Cyprus" },
+            },
+          ],
+        }
+      : source;
+  const collection = feature(topology, countriesObject);
+  const borderMesh = mesh(topology, countriesObject);
   const seenKeys = new Set<string>();
   const countries: CountryRecord[] = [];
 
@@ -382,42 +530,17 @@ export function buildWorldDataset(
     const name = DISPLAY_NAME_OVERRIDES[rawName] ?? rawName;
     const continent = CONTINENT_BY_RAW_NAME[rawName] ?? "Europe";
 
-    const rawPolygons: PolygonCoords[] =
-      item.geometry?.type === "Polygon"
-        ? [item.geometry.coordinates as unknown as PolygonCoords]
-        : item.geometry?.type === "MultiPolygon"
-          ? (item.geometry.coordinates as unknown as PolygonCoords[])
-          : [];
-
-    const polygons: CountryPolygon[] = [];
-    let bestArea = -1;
-    let bestLat = 0;
-    let bestLon = 0;
-    let bestSpan = 10;
-
-    for (const rings of rawPolygons) {
-      if (!rings.length) continue;
-      const stats = ringBoundsAndArea(rings[0]);
-      polygons.push({ rings, bbox: stats.bbox });
-      if (stats.area > bestArea) {
-        bestArea = stats.area;
-        bestLat = stats.centroidLat;
-        bestLon = stats.centroidLon;
-        bestSpan = Math.max(
-          stats.bbox.maxLon - stats.bbox.minLon,
-          stats.bbox.maxLat - stats.bbox.minLat,
-        );
-      }
-    }
-
+    const shape = measureGeometry(item.geometry);
+    const bounds = { minLon: 180, maxLon: -180, minLat: 90, maxLat: -90 };
+    for (const polygon of shape.polygons) extendBounds(bounds, polygon.bbox);
     const focusOverride =
       isoNumeric && !isExcludedDuplicate
         ? FOCUS_OVERRIDES[isoNumeric]
         : undefined;
-    const lat = focusOverride ? focusOverride.lat : bestLat;
-    const lon = focusOverride ? focusOverride.lon : bestLon;
+    const lat = focusOverride?.lat ?? shape.lat;
+    const lon = focusOverride?.lon ?? shape.lon;
     const zoomDistance =
-      focusOverride?.distance ?? computeZoomDistance(bestSpan, microstate);
+      focusOverride?.distance ?? computeZoomDistance(shape.span, microstate);
 
     let key =
       isoNumeric && !isExcludedDuplicate
@@ -450,7 +573,9 @@ export function buildWorldDataset(
       zoomDistance,
       aliases,
       searchTokens,
-      polygons,
+      polygons: shape.polygons,
+      regions: [],
+      bounds,
     });
   }
 
@@ -462,7 +587,9 @@ export function buildWorldDataset(
   return {
     countries,
     visitedCountries,
+    regions: [],
     borders,
+    regionBorders: [],
     stats,
   };
 }
@@ -472,4 +599,102 @@ export function loadWorldDataset(): WorldDataset {
     cachedDataset = buildWorldDataset();
   }
   return cachedDataset;
+}
+
+export function withRegionTopology(
+  world: WorldDataset,
+  topology: RegionTopology,
+): WorldDataset {
+  const countryBySource = new Map<string, CountryRecord>();
+  for (const country of world.countries) {
+    countryBySource.set(country.rawName, country);
+    if (country.isoNumeric) countryBySource.set(country.isoNumeric, country);
+  }
+  const regionsByCountry = new Map<string, RegionRecord[]>();
+  const regions: RegionRecord[] = [];
+  const layer = topology.objects.regions;
+  for (const item of feature(topology, layer).features) {
+    const { name, aliases = [], country: source } = item.properties;
+    const country = countryBySource.get(source);
+    if (!country || !item.id) continue;
+
+    const key = String(item.id);
+    const shape = measureGeometry(item.geometry);
+    const allAliases = [...aliases, ...(REGION_SEARCH_ALIASES[key] ?? [])];
+    const region: RegionRecord = {
+      key,
+      name,
+      countryKey: country.key,
+      visited:
+        FULLY_VISITED_COUNTRIES.has(source) || VISITED_REGION_IDS.has(key),
+      aliases: allAliases,
+      searchTokens: normalizeText([name, key, ...allAliases].join(" ")),
+      polygons: shape.polygons,
+      lat: shape.lat,
+      lon: shape.lon,
+      // Camera distance is measured from the centre of the unit sphere.
+      zoomDistance:
+        1 + Math.max(0.018, Math.min(1.75, shape.span * DEG2RAD * 1.65)),
+    };
+    const group = regionsByCountry.get(country.key);
+    if (group) group.push(region);
+    else regionsByCountry.set(country.key, [region]);
+    regions.push(region);
+  }
+  const countries = world.countries.map((country) => {
+    const group = regionsByCountry.get(country.key);
+    if (!group) return country;
+    group.sort((a, b) => a.name.localeCompare(b.name));
+    const bounds = { ...country.bounds };
+    for (const region of group) {
+      for (const polygon of region.polygons) extendBounds(bounds, polygon.bbox);
+    }
+    return {
+      ...country,
+      bounds,
+      regions: group,
+      visited: country.visited || group.some((region) => region.visited),
+    };
+  });
+  const internalBorders = mesh(topology, layer, (a, b) => {
+    const first = a.properties;
+    const second = b.properties;
+    return (
+      a !== b &&
+      !!first &&
+      !!second &&
+      "country" in first &&
+      "country" in second &&
+      first.country === second.country
+    );
+  });
+  return {
+    ...world,
+    countries,
+    regions,
+    regionBorders: internalBorders.coordinates as unknown as LngLat[][],
+    visitedCountries: countries.filter((country) => country.visited),
+    stats: computeTravelStats(countries),
+  };
+}
+
+let regionWorldPromise: Promise<WorldDataset> | undefined;
+
+export function loadRegionWorld(): Promise<WorldDataset> {
+  if (!regionWorldPromise) {
+    regionWorldPromise = fetch(
+      `${import.meta.env.BASE_URL}data/travel/regions.topo.json`,
+    )
+      .then(async (response) => {
+        if (!response.ok)
+          throw new Error(`Region map request failed (${response.status})`);
+        const topology: RegionTopology = await response.json();
+        return withRegionTopology(loadWorldDataset(), topology);
+      })
+      .catch((error: unknown) => {
+        regionWorldPromise = undefined;
+        throw error;
+      });
+  }
+  return regionWorldPromise;
 }
