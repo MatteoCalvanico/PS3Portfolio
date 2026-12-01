@@ -1,0 +1,395 @@
+.message-dialog {
+  /* Geometry from the Sony tutorial's 1280 × 720 compose screen. */
+  --unit: clamp(0.85px, min(0.078125vw, 0.138889dvh), 2px);
+  --line: calc(32 * var(--unit));
+  --paper: min(calc(486 * var(--unit)), 92vw);
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  background: transparent;
+  color: #fafafa;
+  font-size: max(1rem, calc(18 * var(--unit)));
+  line-height: 1.25;
+  text-shadow: 1px 1px 2px #151519;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.message-dialog::backdrop {
+  background: transparent;
+}
+
+.message-screen {
+  min-height: 100%;
+  padding: max(16px, env(safe-area-inset-top), calc(50dvh - 260 * var(--unit)))
+    0 max(16px, env(safe-area-inset-bottom));
+}
+
+.message-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  min-height: calc(32 * var(--unit));
+  padding: 0 max(6.4vw, env(safe-area-inset-left)) 0.2em;
+  border-bottom: 1px solid #d5d3ddad;
+}
+
+.message-heading h1,
+.message-confirm h2 {
+  margin: 0;
+  font: inherit;
+}
+.message-heading h1:focus {
+  outline: none;
+}
+
+.message-heading .xmb-item-art {
+  width: 1.35em;
+  height: 1.35em;
+  object-fit: contain;
+}
+.message-heading img.xmb-item-art {
+  transform: scale(1.65);
+}
+
+.message-compose,
+.message-result {
+  width: var(--paper);
+  margin: calc(49 * var(--unit)) auto calc(9 * var(--unit));
+  text-align: center;
+}
+
+.message-sheet {
+  padding: calc(30 * var(--unit)) calc(10 * var(--unit)) 0;
+  border: 1px solid #c8c8d359;
+  border-radius: calc(5 * var(--unit));
+  background: rgb(153 152 160 / 48%);
+  box-shadow:
+    inset 0 0 0 1px #e6e5eb1c,
+    0 1px 3px #0005;
+  text-align: left;
+}
+
+.message-row {
+  display: grid;
+  grid-template-columns: calc(89 * var(--unit)) minmax(0, 1fr);
+  align-items: center;
+  min-height: var(--line);
+  padding: 0 calc(12 * var(--unit)) 0 calc(23 * var(--unit));
+  box-shadow:
+    inset 0 -1px #d5d5df45,
+    inset 0 -2px #302f352e;
+}
+
+.message-dialog input:not(.screen-reader),
+.message-dialog textarea {
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0 0.2em;
+  font: inherit;
+  font-size: max(1rem, 1em);
+  color: #fff;
+  background-color: #1210190d;
+  text-shadow: inherit;
+  caret-color: white;
+}
+
+.message-dialog input {
+  height: calc(var(--line) - 2px);
+}
+
+.message-dialog input::placeholder {
+  color: #e2e1e6;
+  opacity: 1;
+}
+
+.message-dialog :is(input, textarea):focus {
+  outline: 1px solid #f6f7ffba;
+  outline-offset: -1px;
+  background-color: #13121b40;
+  box-shadow:
+    inset 0 0 5px #f4f3ff40,
+    0 0 6px #f4f3ff59;
+}
+
+.message-recipient,
+.message-sender {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 0.4em;
+}
+
+.message-recipient img {
+  width: 1.2em;
+  height: 1.2em;
+  object-fit: cover;
+  border: 1px solid #efefff55;
+}
+
+.message-sender input:first-child {
+  flex: 1;
+}
+.message-sender input:last-child {
+  flex: 1.6;
+}
+
+.message-writing {
+  position: relative;
+}
+
+.message-dialog textarea {
+  display: block;
+  height: calc(4 * var(--line));
+  padding-inline: calc(23 * var(--unit));
+  line-height: var(--line);
+  resize: none;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 calc(var(--line) - 2px),
+    #302f352e calc(var(--line) - 2px) calc(var(--line) - 1px),
+    #d5d5df45 calc(var(--line) - 1px) var(--line)
+  );
+  background-attachment: local;
+}
+
+.message-count {
+  display: none;
+  position: absolute;
+  right: 0.3em;
+  top: 100%;
+  padding-top: 0.35em;
+  color: #eee;
+  font-size: 0.73em;
+  font-variant-numeric: tabular-nums;
+}
+.message-writing:focus-within .message-count {
+  display: block;
+}
+
+.message-attachment {
+  display: grid;
+  place-items: center;
+  height: calc(99 * var(--unit));
+  padding-top: calc(10 * var(--unit));
+}
+.message-attachment svg {
+  width: calc(62 * var(--unit));
+  height: auto;
+  color: #e5e3e7;
+  filter: drop-shadow(0 1px 1px #2227);
+}
+
+.message-button {
+  min-width: calc(67 * var(--unit));
+  min-height: calc(31 * var(--unit));
+  margin-top: calc(8 * var(--unit));
+  padding: 0 0.65em;
+  font: inherit;
+  color: white;
+  text-shadow: 0 1px 2px #16151b;
+  border: 1px solid #c8c7c986;
+  border-radius: 3px;
+  background: linear-gradient(#929197c9, #57565ddb 50%, #67666cdb);
+  box-shadow:
+    inset 0 0 3px #e6e5eb55,
+    0 1px 2px #0009;
+}
+
+.message-button:is(:hover, :focus-visible) {
+  outline: 1px solid #fff;
+  outline-offset: 0;
+  box-shadow:
+    0 0 6px #fff9,
+    inset 0 0 5px #fffa;
+}
+.message-button:disabled {
+  opacity: 0.7;
+}
+
+.message-prompts {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  column-gap: calc(225 * var(--unit));
+  padding-left: calc(32 * var(--unit));
+  min-height: 2.2em;
+  border-top: 1px solid #d5d3ddad;
+  font-size: max(0.9375rem, calc(16 * var(--unit)));
+}
+
+.message-prompts :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  min-height: 2.2em;
+  color: inherit;
+  text-decoration: none;
+  text-shadow: inherit;
+}
+.message-prompts b {
+  font:
+    1.45em/1 Arial,
+    sans-serif;
+}
+.message-prompts .message-mailto b {
+  font-size: 1.1em;
+}
+.message-mailto {
+  position: absolute;
+  right: max(6.4vw, env(safe-area-inset-right));
+}
+
+.message-error,
+.message-delivery-error {
+  margin: 0;
+  padding: 0.4em 0.8em;
+  color: white;
+  background: #281c29c9;
+  font-size: 0.875em;
+}
+.message-delivery-error {
+  margin-top: 0.5em;
+}
+.message-delivery-error a {
+  display: inline-block;
+}
+
+.message-result,
+.message-confirm {
+  background: #35343bdd;
+  border-block: 1px solid #d5d3dd99;
+  padding: 2em 1em;
+  text-align: center;
+}
+.message-result p {
+  margin: 0 0 1em;
+}
+.message-confirm {
+  width: min(94vw, 30rem);
+}
+.message-confirm::backdrop {
+  background: #090812aa;
+}
+.message-confirm p {
+  margin: 0.5em 0 1em;
+}
+.message-confirm .message-button {
+  min-height: 44px;
+  margin: 0.25em;
+}
+
+@media (max-width: 700px), (max-height: 550px), (pointer: coarse) {
+  .message-dialog {
+    --line: max(44px, 2.5em);
+    --paper: min(
+      34rem,
+      100% - max(16px, env(safe-area-inset-left)) -
+        max(16px, env(safe-area-inset-right))
+    );
+  }
+  .message-screen {
+    padding-top: max(6dvh, 12px, env(safe-area-inset-top));
+  }
+  .message-heading {
+    min-height: 44px;
+  }
+  .message-compose,
+  .message-result {
+    margin-block: 4dvh 8px;
+  }
+  .message-sheet {
+    padding-top: 12px;
+  }
+  .message-row {
+    grid-template-columns: 4.2em minmax(0, 1fr);
+    padding-inline: 0.5em;
+  }
+  .message-dialog input {
+    height: var(--line);
+  }
+  .message-dialog textarea {
+    padding-inline: 0.5em;
+  }
+  .message-attachment {
+    height: 64px;
+    padding: 0;
+  }
+  .message-attachment svg {
+    width: 44px;
+  }
+  .message-button,
+  .message-prompts :is(button, a),
+  .message-delivery-error a {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .message-prompts {
+    gap: clamp(12px, 6vw, 3rem);
+    flex-wrap: wrap;
+    padding-inline: 8px;
+  }
+  .message-mailto {
+    position: static;
+  }
+}
+
+@media (max-width: 500px) {
+  .message-sender {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .message-sender input:is(:first-child, :last-child) {
+    flex: none;
+  }
+}
+@media (max-height: 600px) {
+  .message-screen {
+    padding-top: max(8px, env(safe-area-inset-top));
+  }
+  .message-compose,
+  .message-result {
+    margin-block: 8px;
+  }
+  .message-dialog textarea {
+    height: calc(3 * var(--line));
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .message-screen {
+    padding-top: env(safe-area-inset-top);
+  }
+  .message-heading {
+    min-height: 28px;
+  }
+  .message-compose,
+  .message-result {
+    margin-block: 4px;
+  }
+  .message-sheet {
+    padding-top: 2px;
+  }
+  .message-dialog textarea {
+    height: calc(2 * var(--line));
+  }
+  .message-attachment {
+    height: 24px;
+  }
+  .message-attachment svg {
+    width: 32px;
+  }
+  .message-compose .message-button {
+    margin-top: 4px;
+  }
+}

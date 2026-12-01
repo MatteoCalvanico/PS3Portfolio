@@ -48,6 +48,12 @@ Visual references: Sony's [XMB user guide](https://manuals.playstation.net/docum
 
 The included workflow tests, builds and deploys on a push to `main` or manual dispatch. You can navigate the portfolio [here](https://matteocalvanico.github.io/PS3Portfolio/)
 
+### Contact messages
+
+Contacts → Email opens the message composer. Use Tab to move between fields, Ctrl/⌘ + Enter to send, or Esc to go back. The layout follows the ruled translucent sheet, paperclip and system bars in the [Sony PS3 messaging tutorial](https://www.youtube.com/watch?v=lG60ftuWRjo&t=24s). The portfolio adds a sender row for email replies and keeps the original 512-character message limit.
+
+The static site posts to FormSubmit using the recipient in `profile.email`. The owner must follow the activation link FormSubmit emails on the first submission from the published site. FormSubmit sets Reply-To from the visitor’s email. If delivery cannot be confirmed, the composer keeps the draft and offers a prefilled email-app link. [FormSubmit setup and reply headers](https://formsubmit.co/) · [AJAX delivery](https://formsubmit.co/ajax-documentation)
+
 ### Last watched
 
 Profile → Cinema shows the latest dated diary entry from [my Letterboxd RSS](https://letterboxd.com/matteocalvanico/rss/), with poster, rating and a link to the entry. The workflow refreshes and deploys it every six hours (at 00:17, 06:17, 12:17 and 18:17 UTC), as well as on normal deployments.

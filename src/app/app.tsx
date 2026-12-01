@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import ThemeBackground from "../features/appearance/backgrounds/theme-background";
 import { useAppearance } from "../features/appearance/hooks/use-appearance";
 import { IconStyleProvider } from "../features/appearance/icons/icons";
+import CreateMessageDialog from "../features/contact/create-message-dialog";
 import GameSession from "../features/games/game-session";
 import OptionsDialog from "../features/options/options-dialog";
 import ItemDetailDialog from "../features/portfolio/components/item-detail-dialog";
@@ -39,6 +40,10 @@ export default function App() {
   }, []);
 
   const overlayActive = playingGame || travelGlobeOpen;
+  const composingMessage =
+    state.detail &&
+    navigation.category.id === "contacts" &&
+    navigation.selectedItem.id === "email";
 
   return (
     <IconStyleProvider style={appearance.iconStyle}>
@@ -58,6 +63,7 @@ export default function App() {
         ) : null}
         <div
           className={`xmb-interface ${startingUp ? "awaiting-startup" : ""}`}
+          hidden={composingMessage}
           inert={startingUp || overlayActive}
         >
           <SystemHeader profile={profile} />
@@ -83,7 +89,7 @@ export default function App() {
             onBack={closeDetail}
             onOpenOptions={openOptions}
           />
-          {state.detail && !overlayActive ? (
+          {state.detail && !overlayActive && !composingMessage ? (
             <ItemDetailDialog
               key={navigation.selectedItem.id}
               category={navigation.category}
@@ -109,6 +115,9 @@ export default function App() {
             />
           ) : null}
         </div>
+        {composingMessage ? (
+          <CreateMessageDialog onClose={closeDetail} />
+        ) : null}
         {playingGame ? <GameSession onClose={closeGame} /> : null}
         {travelGlobeOpen ? (
           <TravelGlobeSession
