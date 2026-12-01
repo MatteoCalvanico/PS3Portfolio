@@ -6,6 +6,7 @@ const fragmentShader = /* glsl */ `
   uniform float uTime;
   uniform float uAspect;
   uniform float uBoot;
+  uniform float uMessage;
   varying vec2 vUv;
 
   void main() {
@@ -23,6 +24,8 @@ const fragmentShader = /* glsl */ `
     color *= 1.0 - 0.32 * boot;
     color += vec3(0.015, 0.025, 0.065) * boot
       * exp(-pow((uv.y - 0.55) / 0.4, 2.0));
+    // The message screen leaves the ribbon lit over a nearly black field.
+    color = mix(color, color * 0.12 + vec3(0.018, 0.01, 0.025), uMessage);
 
     // Four thin, translucent sheets turn slowly through the same broad fold.
     // Light fills their surface rather than tracing an electric sine-wave line.
@@ -37,8 +40,10 @@ const fragmentShader = /* glsl */ `
         + 0.060 * sin(x * 5.0 + t * 0.80)
         + 0.025 * cos(x * 7.0 - t * 0.50 + f * 0.3);
       sweep = mix(sweep, startupSweep, boot);
+      sweep += uMessage * (0.12 - 0.08 * x);
       float turn = 0.5 + 0.5 * sin(x * 4.1 + t * 0.28 + f * 0.52);
       float spread = (f - 1.5) * 0.018 * sin(x * 3.3 + t * 0.23 + 0.65);
+      spread += uMessage * 0.034 * (f - 1.5) * sin(x * 3.7 + f * 0.6 - t * 0.2);
       float width = 0.018 + 0.052 * turn * turn;
       width *= 1.0 + 0.60 * boot;
       spread *= 1.0 + 0.9 * boot;
@@ -57,8 +62,11 @@ const fragmentShader = /* glsl */ `
         * (0.72 + 0.28 * sin(x * 3.14159265));
       light *= 1.0 + 1.2 * boot;
       vec3 pearl = mix(vec3(0.24, 0.36, 0.57), vec3(0.47, 0.59, 0.73), across);
-      color = mix(color, pearl, sheet * satin * light * 0.21);
+      pearl = mix(pearl, vec3(0.68, 0.68, 0.8), uMessage);
+      float sheen = mix(light * 0.21, 0.55 + light * 0.4, uMessage);
+      color = mix(color, pearl, sheet * satin * sheen);
       color += vec3(0.27, 0.36, 0.48) * rim * light * 0.13;
+      color += uMessage * vec3(0.12, 0.11, 0.14) * rim * satin;
       color += vec3(0.075, 0.13, 0.22) * underGlow * light * 0.10;
     }
 

@@ -8,6 +8,7 @@ const cvUrl =
 
 export const profile = {
   name: "Matteo Calvanico",
+  email: "matteo.calvanico03@gmail.com",
   role: "Full-Stack Software Engineer",
   image: asset("profile.png"),
   location: "Cesena, Italy",
@@ -684,13 +685,13 @@ export const categories: Category[] = [
       {
         id: "email",
         title: "Email",
-        subtitle: "matteo.calvanico03@gmail.com",
+        subtitle: profile.email,
         icon: "mail",
         description: "Get in touch by email.",
         links: [
           {
             label: "Write an email",
-            url: "mailto:matteo.calvanico03@gmail.com",
+            url: `mailto:${profile.email}`,
           },
         ],
       },

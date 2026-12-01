@@ -24,6 +24,7 @@ export default function Dialog({
       aria-labelledby={label}
       className={className}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}
