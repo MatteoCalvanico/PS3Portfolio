@@ -36,18 +36,17 @@ const projects: PortfolioItem[] = [
     ],
   },
   {
-    id: "virtual-casino",
-    title: "Virtual Casinò",
-    subtitle: "Desktop · Casino simulation",
-    icon: "gamepad",
-    description:
-      "A desktop application in Java simulating casino games, including Blackjack, Roulette and dice.",
-    image: asset("virtual-casino.png"),
-    tags: ["Java", "Gradle"],
+    id: "mako",
+    title: "Mako",
+    subtitle: "Web · Port shift management",
+    icon: "globe",
+    description: "A web application for managing shifts in a naval port.",
+    image: asset("mako.png"),
+    tags: ["C#", ".NET", "HTML5", "Sass", "Bootstrap", "TypeScript"],
     links: [
       {
         label: "View source code",
-        url: "https://github.com/MatteoCalvanico/pss23-Calvanico-Monti-Ghinelli-VirtualCasino",
+        url: "https://github.com/MatteoCalvanico/Mako",
       },
     ],
   },
@@ -71,6 +70,38 @@ const projects: PortfolioItem[] = [
       {
         label: "View source code",
         url: "https://github.com/MatteoCalvanico/GetEat",
+      },
+    ],
+  },
+  {
+    id: "virtual-casino",
+    title: "Virtual Casinò",
+    subtitle: "Desktop · Casino simulation",
+    icon: "gamepad",
+    description:
+      "A desktop application in Java simulating casino games, including Blackjack, Roulette and dice.",
+    image: asset("virtual-casino.png"),
+    tags: ["Java", "Gradle"],
+    links: [
+      {
+        label: "View source code",
+        url: "https://github.com/MatteoCalvanico/pss23-Calvanico-Monti-Ghinelli-VirtualCasino",
+      },
+    ],
+  },
+  {
+    id: "cyberpunk-ttrpg",
+    title: "CyberpunkTTRPG",
+    subtitle: "Web · Cyberpunk 2020 character builder",
+    icon: "globe",
+    description:
+      "Create and manage your characters for Cyberpunk 2020 with ease. Choose a role, a Lifepath, and equip your character for the table. Character sheets are saved locally and can be exported for your next session.",
+    image: asset("cyberpunk-ttrpg.webp"),
+    tags: ["React", "Vite"],
+    links: [
+      {
+        label: "View source code",
+        url: "https://github.com/MatteoCalvanico/CyberpunkTTRPG",
       },
     ],
   },
@@ -106,6 +137,21 @@ const projects: PortfolioItem[] = [
     ],
   },
   {
+    id: "multiclass",
+    title: "MultiClass Classification",
+    subtitle: "Machine learning · Image classification",
+    icon: "layers",
+    description: "A Python project for multi-class classification of fruits.",
+    image: asset("multiclass.jpg"),
+    tags: ["Python", "OpenCV", "Pandas", "Scikit-Learn", "PyTorch"],
+    links: [
+      {
+        label: "View source code",
+        url: "https://github.com/MatteoCalvanico/MultiClass-Classification",
+      },
+    ],
+  },
+  {
     id: "embedded-project",
     title: "EmbeddedProject",
     subtitle: "IoT · Smart parking",
@@ -122,36 +168,6 @@ const projects: PortfolioItem[] = [
       {
         label: "Wokwi simulation",
         url: "https://wokwi.com/projects/389703246864781313",
-      },
-    ],
-  },
-  {
-    id: "multiclass",
-    title: "MultiClass Classification",
-    subtitle: "Machine learning · Image classification",
-    icon: "layers",
-    description: "A Python project for multi-class classification of fruits.",
-    image: asset("multiclass.jpg"),
-    tags: ["Python", "OpenCV", "Pandas", "Scikit-Learn", "PyTorch"],
-    links: [
-      {
-        label: "View source code",
-        url: "https://github.com/MatteoCalvanico/MultiClass-Classification",
-      },
-    ],
-  },
-  {
-    id: "mako",
-    title: "Mako",
-    subtitle: "Web · Port shift management",
-    icon: "globe",
-    description: "A web application for managing shifts in a naval port.",
-    image: asset("mako.png"),
-    tags: ["C#", ".NET", "HTML5", "Sass", "Bootstrap", "TypeScript"],
-    links: [
-      {
-        label: "View source code",
-        url: "https://github.com/MatteoCalvanico/Mako",
       },
     ],
   },
