@@ -73,6 +73,7 @@ export const VISITED_REGION_IDS: ReadonlySet<string> = new Set([
   "ES-CM",
   "ES-CT",
   "ES-MD",
+  "ES-VC",
   "FR-IDF",
   "GB-ENG",
   "GR-F",
