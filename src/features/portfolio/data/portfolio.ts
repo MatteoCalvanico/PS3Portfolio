@@ -172,6 +172,73 @@ const projects: PortfolioItem[] = [
     ],
   },
   {
+    id: "internship-projects",
+    title: "Internship Projects",
+    subtitle: "Folder · 3 items",
+    icon: "folder",
+    description:
+      "Projects developed during my curricular internship at DMA, from early microservices prototypes to my thesis project.",
+    children: [
+      {
+        id: "progetto-giocattolo-dma",
+        title: "ProgettoGiocattoloDMA",
+        subtitle: "Full-stack · Microservices prototype",
+        icon: "layers",
+        description:
+          "An introductory full-stack prototype built during my internship at DMA to explore a layered, containerized microservices architecture. It pairs a React frontend with Fastify APIs behind a Kong API Gateway, using RabbitMQ (MQTT) for messaging, MongoDB with Mongoose for persistence, Zod for validation, and Jest for backend testing.",
+        tags: [
+          "React",
+          "TypeScript",
+          "Node.js",
+          "Fastify",
+          "Mongoose",
+          "Zod",
+          "Kong",
+          "Docker",
+        ],
+        links: [
+          {
+            label: "View source code",
+            url: "https://github.com/MatteoCalvanico/ProgettoGiocattoloDMA",
+          },
+        ],
+      },
+      {
+        id: "main-project-dma",
+        title: "MainProjectDMA",
+        subtitle: "Full-stack · Secured microservices",
+        icon: "layers",
+        description:
+          "The evolution of my initial DMA internship prototype into a more modular, isolated microservices architecture. It introduces Firebase Authentication with Kong JWT route protection and extends RabbitMQ messaging by combining MQTT publishing with AMQP consumption, all orchestrated with Docker Compose.",
+        tags: [
+          "React",
+          "TypeScript",
+          "Node.js",
+          "Fastify",
+          "Mongoose",
+          "Zod",
+          "Kong",
+          "Docker",
+        ],
+        links: [
+          {
+            label: "View source code",
+            url: "https://github.com/MatteoCalvanico/MainProjectDMA",
+          },
+        ],
+      },
+      {
+        id: "ecc-dashboard",
+        title: "ECC Dashboard",
+        subtitle: "Cloud & Web · Thesis & commercial product",
+        icon: "cloud",
+        description:
+          "A cloud-based monitoring dashboard developed during my DMA internship that evolved into my Bachelor’s thesis and a commercial product. Built with a React frontend, an AWS serverless backend (API Gateway, Lambda, SAM) backed by DocumentDB and InfluxDB, and embedded Grafana views, it allows support teams to monitor devices, users, and active alarms with filtering, full-text search, and SSO authentication. Source code is proprietary and not publicly available.",
+        tags: ["React", "TypeScript", "Node.js", "AWS", "Zod", "Docker"],
+      },
+    ],
+  },
+  {
     id: "games",
     title: "Games",
     subtitle: "Folder · 1 item",
