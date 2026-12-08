@@ -163,6 +163,9 @@ describe("regional travel atlas", () => {
     ["GR", 39.623, 19.921, "GR-F", true], // Corfu town
     ["US", 37.775, -122.419, "US-CA", true], // San Francisco
     ["IE", 53.35, -6.26, "IE-D", true], // Dublin
+    ["IE", 52.9715, -9.4309, "IE-CE", true], // Cliffs of Moher (Clare)
+    ["IE", 53.28, -9.05, "IE-G", true], // Galway
+    ["IE", 53.012, -6.3298, "IE-WW", true], // Glendalough (Wicklow)
     ["ES", 39.86, -4.03, "ES-CM", true], // Toledo
     ["AU", -25.3444, 131.0369, "AU-NT", true], // Uluṟu
     ["MA", 31.08, -4.01, "MA-08", true], // Merzouga
@@ -184,6 +187,9 @@ describe("regional travel atlas", () => {
       ["Kyoto", "JP-26"],
       ["Kamakura", "JP-14"],
       ["Parigi", "FR-IDF"],
+      ["Cliffs of Moher", "IE-CE"],
+      ["Glendalough", "IE-WW"],
+      ["Galway", "IE-G"],
       ["US-DC", "US-DC"],
     ]) {
       expect(searchPlaces(world, term, 1)[0]?.key).toBe(expected);
